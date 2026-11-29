@@ -12,6 +12,7 @@ import styles from './VerifyEmailPage.module.css';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SAFE_PATH_RE = /^\/(?!\/)\S*$/;
+const VERIFIED = 'Email підтверджено. Тепер увійди у свій акаунт';
 const SENT = 'Якщо цей email чекає підтвердження, новий лист уже в дорозі';
 
 export default function VerifyEmailPage() {
@@ -34,9 +35,18 @@ export default function VerifyEmailPage() {
     started.current = true;
 
     verifyEmail(token)
-      .then(() => navigate(target, { replace: true }))
+      .then((data) =>
+        navigate('/login', {
+          replace: true,
+          state: {
+            notice: VERIFIED,
+            email: data?.email,
+            from: next ? { pathname: target } : undefined,
+          },
+        }),
+      )
       .catch((err) => setFailure(parseApiError(err).message));
-  }, [token, target, verifyEmail, navigate]);
+  }, [token, target, next, verifyEmail, navigate]);
 
   if (!failure) return <PageLoader label="Підтверджуємо email…" />;
 
@@ -91,7 +101,6 @@ export default function VerifyEmailPage() {
             type="email"
             name="email"
             autoComplete="email"
-            placeholder="you@mail.com"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             invalid={Boolean(emailError)}

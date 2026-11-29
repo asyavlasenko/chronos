@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { EventsContext } from '../../app/providers/EventsProvider';
 import ModalsProvider from '../../app/providers/ModalsProvider';
 import useCalendars from '../../hooks/useCalendars';
+import useCreateShortcut from '../../hooks/useCreateShortcut';
 import EventDetailsModal from '../../modals/EventDetailsModal';
 import QuickCreateModal from '../../modals/QuickCreateModal';
 import AssistantWidget from '../assistant/AssistantWidget';
@@ -43,9 +44,15 @@ function ShellContent() {
   return <Outlet />;
 }
 
+function CreateShortcut() {
+  useCreateShortcut();
+  return null;
+}
+
 export default function PageShell() {
   return (
     <ModalsProvider>
+      <CreateShortcut />
       <div className={styles.page}>
         <AppHeader />
         <main className={styles.main}>

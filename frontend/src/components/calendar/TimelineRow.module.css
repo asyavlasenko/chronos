@@ -95,6 +95,10 @@
   right: 8px;
 }
 
+.row .track .rem-stacked {
+  max-width: calc(100% / 6);
+}
+
 .all-day-row {
   position: absolute;
   left: 0;

@@ -17,6 +17,7 @@ export default function useDrawings({ from, to }) {
   const drawingsRef = useRef(drawings);
   const pendingCreations = useRef(new Map());
   const serverIdsByLocalId = useRef(new Map());
+  const savedAtByServerId = useRef(new Map());
   const fromMs = from.getTime();
   const toMs = to.getTime();
 
@@ -24,12 +25,20 @@ export default function useDrawings({ from, to }) {
 
   useEffect(() => {
     let isActive = true;
+    const requestedAt = Date.now();
+    const isMissedByList = (drawing, listedIds) =>
+      !listedIds.has(drawing.id) && (savedAtByServerId.current.get(drawing.id) ?? 0) >= requestedAt;
+
     setIsLoading(true);
     drawingsApi
       .listDrawings({ from: new Date(fromMs), to: new Date(toMs) })
       .then((list) => {
         if (!isActive) return;
-        setDrawings((current) => [...list, ...current.filter((drawing) => drawing.isPending)]);
+        const listedIds = new Set(list.map((drawing) => drawing.id));
+        setDrawings((current) => [
+          ...list,
+          ...current.filter((drawing) => drawing.isPending || isMissedByList(drawing, listedIds)),
+        ]);
         setError(null);
       })
       .catch((err) => {
@@ -72,6 +81,7 @@ export default function useDrawings({ from, to }) {
         .createDrawing(stroke)
         .then((created) => {
           serverIdsByLocalId.current.set(localId, created.id);
+          savedAtByServerId.current.set(created.id, Date.now());
           setDrawings((list) =>
             list
               .filter((drawing) => drawing.id !== created.id)

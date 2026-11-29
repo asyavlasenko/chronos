@@ -1,7 +1,16 @@
 import client, { refreshSession } from './client';
 
-export async function register({ email, password, name, timezone, country, next }) {
+export async function register({
+  login: userLogin,
+  email,
+  password,
+  name,
+  timezone,
+  country,
+  next,
+}) {
   const { data } = await client.post('/auth/register', {
+    login: userLogin,
     email,
     password,
     name,
@@ -17,13 +26,15 @@ export async function verifyEmail(token) {
   return data;
 }
 
-export async function resendVerification(email) {
-  const { data } = await client.post('/auth/verify-email/resend', { email });
+export async function resendVerification(identifier, password) {
+  const account = identifier.includes('@') ? { email: identifier } : { login: identifier };
+  const body = password ? { ...account, password } : account;
+  const { data } = await client.post('/auth/verify-email/resend', body);
   return data;
 }
 
-export async function login({ email, password, remember = true }) {
-  const { data } = await client.post('/auth/login', { email, password, remember });
+export async function login({ login: identifier, password, remember = true }) {
+  const { data } = await client.post('/auth/login', { login: identifier, password, remember });
   return data;
 }
 

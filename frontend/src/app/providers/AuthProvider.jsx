@@ -50,19 +50,19 @@ export default function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback(
-    async ({ email, password, remember = true }) =>
-      applySession(await authApi.login({ email, password, remember })),
+    async ({ login: identifier, password, remember = true }) =>
+      applySession(await authApi.login({ login: identifier, password, remember })),
     [applySession],
   );
 
   const register = useCallback((account) => authApi.register(account), []);
 
-  const verifyEmail = useCallback(
-    async (token) => applySession(await authApi.verifyEmail(token)),
-    [applySession],
-  );
+  const verifyEmail = useCallback((token) => authApi.verifyEmail(token), []);
 
-  const resendVerification = useCallback((email) => authApi.resendVerification(email), []);
+  const resendVerification = useCallback(
+    (email, password) => authApi.resendVerification(email, password),
+    [],
+  );
 
   const logout = useCallback(async () => {
     await authApi.logout();

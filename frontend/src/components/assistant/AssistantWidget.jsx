@@ -302,8 +302,9 @@ export default function AssistantWidget() {
     gesture(finale);
   };
 
-  const undo = (message) => {
-    deleteEvent(message.eventId);
+  const undo = async (message) => {
+    const isDeleted = await deleteEvent(message.eventId);
+    if (!isDeleted || !isMounted.current) return;
     setMessages((prev) =>
       prev.map((item) => (item.id === message.id ? { ...item, kind: 'undone' } : item)),
     );

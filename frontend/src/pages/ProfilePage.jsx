@@ -313,6 +313,7 @@ export default function ProfilePage() {
           <div className={styles.accountText}>
             <h1 className={styles.name}>{user.name}</h1>
             <span className={styles.email}>
+              {user.login ? `@${user.login} · ` : ''}
               {user.email} · {emailStatus}
             </span>
           </div>

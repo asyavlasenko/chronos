@@ -7,12 +7,14 @@
   align-items: flex-start;
   justify-content: center;
   overflow-y: auto;
+  padding-top: var(--modal-top);
   padding-bottom: 40px;
   box-sizing: border-box;
 }
 
 .card {
   box-sizing: border-box;
+  width: var(--modal-width);
   max-width: calc(100% - 32px);
   background: var(--card);
   color: var(--ink);
@@ -35,13 +37,13 @@
 
 @media (max-width: 767px) {
   .overlay {
-    padding-top: 0 !important;
+    padding-top: 0;
     align-items: flex-end;
     padding-bottom: 0;
   }
 
   .card {
-    width: 100% !important;
+    width: 100%;
     max-width: none;
     border-radius: var(--r-card) var(--r-card) 0 0;
     max-height: 92vh;

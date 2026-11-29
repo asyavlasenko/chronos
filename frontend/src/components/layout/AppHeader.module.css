@@ -66,6 +66,7 @@
 }
 
 .search {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -95,10 +96,6 @@
 
 .search-input::placeholder {
   color: var(--ink-secondary);
-}
-
-.search-input::-webkit-search-cancel-button {
-  -webkit-appearance: none;
 }
 
 .mobile-search-btn {

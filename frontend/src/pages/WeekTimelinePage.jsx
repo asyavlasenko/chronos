@@ -17,17 +17,19 @@ import {
   isToday,
   nowOffsetMinutes,
 } from '../utils/dates';
+import { DEFAULT_END_HOUR, DEFAULT_START_HOUR, weekHourRange } from '../utils/dayLayout';
 import Card from '../components/ui/Card';
 import DarkCard from '../components/ui/DarkCard';
 import Chip from '../components/ui/Chip';
 import PillButton from '../components/ui/PillButton';
 import TimelineRow from '../components/calendar/TimelineRow';
+import { TIMELINE_TRACK } from '../components/calendar/gridMetrics';
 import { canModifyEvent } from '../modals/eventFormUtils';
 import styles from './WeekTimelinePage.module.css';
 
-const START_HOUR = 8;
-const END_HOUR = 20;
 const DAY_COL_W = 132;
+const DEFAULT_HOURS_COUNT = DEFAULT_END_HOUR - DEFAULT_START_HOUR;
+const HOUR_MIN_W = 36;
 const NOW_TICK_MS = 30000;
 const TYPE_OPTIONS = [
   { value: 'arrangement', label: 'Зустрічі' },
@@ -73,14 +75,23 @@ export default function WeekTimelinePage() {
 
   const byDay = useMemo(() => groupEventsByDay(events), [events]);
   const next = useMemo(() => nextUpcoming(events, now), [events, now]);
-  const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
+  const { startHour, endHour } = useMemo(
+    () => weekHourRange(byDay, days, TIMELINE_TRACK),
+    [byDay, days],
+  );
+  const hoursCount = endHour - startHour;
+  const hours = Array.from({ length: hoursCount }, (_, i) => startHour + i);
+  const innerStyle =
+    hoursCount > DEFAULT_HOURS_COUNT
+      ? { minWidth: DAY_COL_W + hoursCount * HOUR_MIN_W }
+      : undefined;
 
   const isCurrentWeek = days.some((d) => isToday(d));
-  const nowMin = isCurrentWeek ? nowOffsetMinutes(now, START_HOUR, END_HOUR) : null;
+  const nowMin = isCurrentWeek ? nowOffsetMinutes(now, startHour, endHour) : null;
   const nowLeft =
     nowMin === null
       ? null
-      : `calc(${DAY_COL_W}px + (100% - ${DAY_COL_W}px) * ${nowMin / ((END_HOUR - START_HOUR) * 60)})`;
+      : `calc(${DAY_COL_W}px + (100% - ${DAY_COL_W}px) * ${nowMin / (hoursCount * 60)})`;
 
   const canComplete = (e) => canModifyEvent(e, byId[e.calendar], user?.id);
   const onSlotClick = (start) =>
@@ -102,7 +113,7 @@ export default function WeekTimelinePage() {
         aria-label={`Тиждень ${getIsoWeek(date)}, стрічка часу`}
       >
         <div className={styles.scroller}>
-          <div className={styles.inner}>
+          <div className={styles.inner} style={innerStyle}>
             <div className={styles.head}>
               <div className={styles.headDay}>День</div>
               <div className={styles.hours}>
@@ -126,8 +137,8 @@ export default function WeekTimelinePage() {
                   date={d}
                   events={byDay.get(d.toDateString()) || []}
                   calendarsById={byId}
-                  startHour={START_HOUR}
-                  endHour={END_HOUR}
+                  startHour={startHour}
+                  endHour={endHour}
                   now={now}
                   selectedEventId={detailsEventId}
                   onEventClick={(e) => openDetails(e.id)}

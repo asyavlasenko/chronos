@@ -16,6 +16,7 @@ import CheckEmailPanel from '../components/auth/CheckEmailPanel';
 import styles from './AuthPage.module.css';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LOGIN_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
 const COUNTRY_RE = /^[A-Z]{2}$/;
 const MIN_PASSWORD = 8;
 const MIN_NAME = 2;
@@ -74,8 +75,8 @@ const COPY = {
 };
 
 const FIELDS = {
-  login: ['email', 'password'],
-  register: ['name', 'email', 'password'],
+  login: ['login', 'password'],
+  register: ['login', 'name', 'email', 'password'],
   reset: ['email'],
   confirm: ['password', 'passwordRepeat'],
 };
@@ -90,10 +91,16 @@ const PROMO = [
 function validate(view, values) {
   const errors = {};
   const needsStrongPassword = view === 'register' || view === 'confirm';
+  if (view === 'register' && !LOGIN_RE.test(values.login.trim())) {
+    errors.login = 'Від 3 до 30 символів: латинські літери, цифри, крапка, дефіс, підкреслення';
+  }
+  if (view === 'login' && !values.login.trim()) {
+    errors.login = 'Введи логін або email';
+  }
   if (view === 'register' && values.name.trim().length < MIN_NAME) {
     errors.name = `Мінімум ${MIN_NAME} символи`;
   }
-  if (view !== 'confirm' && !EMAIL_RE.test(values.email.trim())) {
+  if ((view === 'register' || view === 'reset') && !EMAIL_RE.test(values.email.trim())) {
     errors.email = 'Некоректний email';
   }
   if (view === 'login' && !values.password) {
@@ -144,6 +151,7 @@ export default function AuthPage({ mode }) {
     confirmPasswordReset,
   } = useAuth();
   const [values, setValues] = useState({
+    login: location.state?.email || '',
     name: '',
     email: '',
     password: '',
@@ -162,7 +170,8 @@ export default function AuthPage({ mode }) {
   const copy = COPY[view];
   const isLogin = view === 'login';
   const isConfirm = view === 'confirm';
-  const hasEmail = !isConfirm;
+  const hasLogin = view === 'login' || view === 'register';
+  const hasEmail = view === 'register' || view === 'reset';
   const hasPassword = view !== 'reset';
   const from = location.state?.from;
   const cameFromInvite = Boolean(from?.pathname?.startsWith('/invite/'));
@@ -188,12 +197,13 @@ export default function AuthPage({ mode }) {
   const submitters = {
     login: () =>
       login({
-        email: values.email.trim(),
+        login: values.login.trim(),
         password: values.password,
         remember: values.remember,
       }),
     register: async () => {
       const data = await register({
+        login: values.login.trim(),
         name: values.name.trim(),
         email: values.email.trim(),
         password: values.password,
@@ -222,7 +232,7 @@ export default function AuthPage({ mode }) {
   const showServerError = (error) => {
     const parsed = parseApiError(error);
     if (parsed.code === EMAIL_NOT_VERIFIED) {
-      setPendingEmail({ email: values.email.trim(), previewUrl: null });
+      setPendingEmail({ email: values.login.trim(), previewUrl: null });
       return;
     }
 
@@ -279,7 +289,7 @@ export default function AuthPage({ mode }) {
               key={pendingEmail.email}
               email={pendingEmail.email}
               previewUrl={pendingEmail.previewUrl}
-              onResend={resendVerification}
+              onResend={(email) => resendVerification(email, values.password)}
               onBack={backToLogin}
             />
           ) : (
@@ -319,6 +329,27 @@ export default function AuthPage({ mode }) {
                 </p>
               ) : null}
 
+              {hasLogin ? (
+                <Field
+                  label={isLogin ? 'Логін або email' : 'Логін'}
+                  htmlFor="auth-login"
+                  error={errors.login}
+                >
+                  <Input
+                    id="auth-login"
+                    size="lg"
+                    type="text"
+                    name="login"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    value={values.login}
+                    onChange={setField('login')}
+                    invalid={Boolean(errors.login)}
+                    aria-invalid={Boolean(errors.login)}
+                  />
+                </Field>
+              ) : null}
+
               {view === 'register' ? (
                 <Field label="Ім'я" htmlFor="auth-name" error={errors.name}>
                   <Input
@@ -327,7 +358,6 @@ export default function AuthPage({ mode }) {
                     type="text"
                     name="name"
                     autoComplete="name"
-                    placeholder="Як до тебе звертатися"
                     value={values.name}
                     onChange={setField('name')}
                     invalid={Boolean(errors.name)}
@@ -344,7 +374,6 @@ export default function AuthPage({ mode }) {
                     type="email"
                     name="email"
                     autoComplete="email"
-                    placeholder="you@mail.com"
                     value={values.email}
                     onChange={setField('email')}
                     invalid={Boolean(errors.email)}

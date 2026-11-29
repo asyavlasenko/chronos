@@ -41,7 +41,7 @@ export default function Modal({
       role="presentation"
       className={styles.overlay}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      style={{ paddingTop: top }}
+      style={{ '--modal-top': `${top}px` }}
     >
       <div
         ref={cardRef}
@@ -49,7 +49,7 @@ export default function Modal({
         aria-modal="true"
         aria-label={label}
         className={cx(styles.card, className)}
-        style={{ width, padding, gap }}
+        style={{ '--modal-width': `${width}px`, padding, gap }}
       >
         {children}
       </div>

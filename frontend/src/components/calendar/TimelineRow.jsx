@@ -6,14 +6,27 @@ import {
   durationMinutes,
   formatDate,
   formatHours,
+  getViewRange,
   isToday as isTodayFn,
   toDate,
   toDateParam,
   weekdayIndex,
   WEEKDAYS_SHORT,
 } from '../../utils/dates';
+import {
+  daySpans,
+  DEFAULT_END_HOUR,
+  DEFAULT_START_HOUR,
+  fitSpans,
+  hourRange,
+  isTimedEvent,
+  laneBox,
+  timelineLanes,
+} from '../../utils/dayLayout';
+import { busyMinutes } from '../../utils/eventStats';
 import { pluralEvents } from '../../utils/text';
 import { eventShape, calendarShape } from '../../utils/propTypes';
+import { TIMELINE_TRACK } from './gridMetrics';
 import EventBlock from './EventBlock';
 import FreeSlot from './FreeSlot';
 import styles from './TimelineRow.module.css';
@@ -25,6 +38,8 @@ const BLOCK_TOP_COMPACT = 32;
 const BLOCK_H_COMPACT = 34;
 const REM_TOP = 24;
 const REM_TOP_COMPACT = 38;
+const LANE_MIN_H = 26;
+const LANE_GAP = 4;
 const TASK_MINUTES = 60;
 const FREE_MIN = 60;
 const STEP = 30;
@@ -64,8 +79,8 @@ export default function TimelineRow({
   date,
   events,
   calendarsById,
-  startHour = 8,
-  endHour = 20,
+  startHour = null,
+  endHour = null,
   now = new Date(),
   selectedEventId = null,
   onEventClick,
@@ -75,21 +90,22 @@ export default function TimelineRow({
   showFreeSlots = true,
 }) {
   const today = isTodayFn(date);
-  const totalMinutes = (endHour - startHour) * 60;
+  const allDay = events.filter((e) => !isTimedEvent(e));
+  const timed = events.filter(isTimedEvent);
+  const spans = daySpans(timed, date, TIMELINE_TRACK);
+  const ownHours = hourRange(spans, TIMELINE_TRACK);
+  const hours = {
+    startHour: startHour ?? ownHours.startHour,
+    endHour: endHour ?? ownHours.endHour,
+  };
+  const firstHour = hours.startHour;
+  const lastHour = hours.endHour;
+  const totalMinutes = (lastHour - firstHour) * 60;
   const pct = (minutes) => (minutes / totalMinutes) * 100;
-
-  const allDay = events.filter((e) => e.allDay || !e.startAt);
-  const timed = events
-    .filter((e) => !e.allDay && e.startAt)
-    .filter((e) => {
-      const start = minutesFromGridStart(e.startAt, startHour);
-      const end = e.endAt ? start + durationMinutes(e.startAt, e.endAt) : start;
-      return start < totalMinutes && end >= 0;
-    });
 
   const arrangements = timed.filter((e) => e.type === 'arrangement');
   const reminders = timed.filter((e) => e.type === 'reminder');
-  const busy = arrangements.reduce((sum, e) => sum + durationMinutes(e.startAt, e.endAt), 0);
+  const busy = busyMinutes(timed, getViewRange('day', date));
   const hasDeadline = allDay.some((e) => e.type === 'task' && e.isDeadline);
   const summary = daySummary({
     today,
@@ -104,13 +120,18 @@ export default function TimelineRow({
   const blockHeight = compact ? BLOCK_H_COMPACT : BLOCK_H;
   const remTop = compact ? REM_TOP_COMPACT : REM_TOP;
 
+  const lanes = timelineLanes(fitSpans(spans, hours, TIMELINE_TRACK.hourSize), hours);
+  const laneCount = lanes.reduce((max, lane) => Math.max(max, lane.columns), 1);
+  const areaHeight = Math.max(blockHeight, laneCount * LANE_MIN_H + (laneCount - 1) * LANE_GAP);
+  const rowHeight = ROW_H + areaHeight - blockHeight;
+
   const freeSlots =
     showFreeSlots && today
       ? findFreeSlots(
           date,
           timed.filter((e) => e.type !== 'reminder'),
-          startHour,
-          endHour,
+          DEFAULT_START_HOUR,
+          DEFAULT_END_HOUR,
           now,
         )
       : [];
@@ -123,7 +144,7 @@ export default function TimelineRow({
       Math.floor((fraction * totalMinutes) / STEP) * STEP,
       totalMinutes - STEP,
     );
-    onSlotClick(new Date(date.getFullYear(), date.getMonth(), date.getDate(), startHour, minutes));
+    onSlotClick(new Date(date.getFullYear(), date.getMonth(), date.getDate(), firstHour, minutes));
   };
 
   const label = `${WEEKDAYS_SHORT[weekdayIndex(date)]} ${date.getDate()}`;
@@ -146,8 +167,8 @@ export default function TimelineRow({
       <div
         className={styles.track}
         style={{
-          height: ROW_H,
-          backgroundImage: `repeating-linear-gradient(to right, var(--line-soft) 0, var(--line-soft) 1px, transparent 1px, transparent calc(100% / ${endHour - startHour}))`,
+          height: rowHeight,
+          backgroundImage: `repeating-linear-gradient(to right, var(--line-soft) 0, var(--line-soft) 1px, transparent 1px, transparent calc(100% / ${lastHour - firstHour}))`,
         }}
       >
         <button
@@ -173,51 +194,53 @@ export default function TimelineRow({
           </div>
         ) : null}
 
-        {timed.map((e) => {
-          const startMin = minutesFromGridStart(e.startAt, startHour);
-          const left = Math.max(0, pct(startMin));
+        {lanes.map((lane) => {
+          const e = lane.event;
+          const box = laneBox(lane, { size: areaHeight, gap: LANE_GAP });
+          const left = `${lane.position * 100}%`;
+          const stacked = lane.columns > 1;
 
-          if (e.type === 'reminder') {
-            const anchorRight = left > 75;
+          if (lane.isPill) {
             return (
               <EventBlock
                 key={e.id}
                 event={e}
                 calendar={calendarsById[e.calendar]}
                 variant="timeline"
-                top={remTop}
-                left={anchorRight ? null : `${left}%`}
+                top={remTop + box.offset + (box.size - blockHeight) / 2}
+                left={lane.anchoredEnd ? null : left}
                 selected={e.id === selectedEventId}
                 onClick={onEventClick}
-                className={cx(styles.rem, anchorRight && styles.remEnd)}
+                className={cx(
+                  styles.rem,
+                  lane.anchoredEnd && styles.remEnd,
+                  stacked && styles.remStacked,
+                )}
               />
             );
           }
 
-          const minutes = e.endAt ? durationMinutes(e.startAt, e.endAt) : TASK_MINUTES;
-          const endMin = Math.min(startMin + minutes, totalMinutes);
-          const width = Math.max(pct(endMin) - left, 0);
           return (
             <EventBlock
               key={e.id}
               event={e}
               calendar={calendarsById[e.calendar]}
               variant="timeline"
-              top={blockTop}
-              height={blockHeight}
-              left={`${left}%`}
-              width={`${width}%`}
+              top={blockTop + box.offset}
+              height={box.size}
+              left={left}
+              width={`${lane.length * 100}%`}
               selected={e.id === selectedEventId}
               onClick={onEventClick}
               onToggleComplete={onToggleComplete}
               completable={canComplete ? canComplete(e) : true}
-              className={cx(styles.block, compact && styles.blockCompact)}
+              className={cx(styles.block, (compact || stacked) && styles.blockCompact)}
             />
           );
         })}
 
         {freeSlots.map((s) => {
-          const left = pct(minutesFromGridStart(s.start, startHour));
+          const left = pct(minutesFromGridStart(s.start, firstHour));
           const width = pct(durationMinutes(s.start, s.end));
           return (
             <div
@@ -225,7 +248,7 @@ export default function TimelineRow({
               className={styles.freeWrap}
               style={{
                 top: blockTop,
-                height: blockHeight,
+                height: areaHeight,
                 left: `calc(${left}% + 2px)`,
                 width: `calc(${width}% - 4px)`,
               }}
@@ -235,7 +258,7 @@ export default function TimelineRow({
                 start={s.start}
                 end={s.end}
                 top={0}
-                height={blockHeight}
+                height={areaHeight}
                 label="+ вільно"
                 onClick={onSlotClick}
               />

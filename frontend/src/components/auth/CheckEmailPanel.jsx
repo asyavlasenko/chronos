@@ -12,6 +12,7 @@ export default function CheckEmailPanel({ email, previewUrl = null, onResend, on
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [isSending, setIsSending] = useState(false);
+  const isEmail = email.includes('@');
 
   const resend = async () => {
     if (isSending) return;
@@ -37,8 +38,9 @@ export default function CheckEmailPanel({ email, previewUrl = null, onResend, on
       <div>
         <h1 className={styles.title}>Перевір пошту</h1>
         <p className={styles.text}>
-          Ми надіслали лист на <b className={styles.email}>{email}</b>. Натисни кнопку в листі, щоб
-          підтвердити email і увійти.
+          {isEmail ? 'Ми надіслали лист на ' : 'Ми надіслали лист на пошту акаунта '}
+          <b className={styles.email}>{email}</b>. Натисни кнопку в листі, щоб підтвердити email, а
+          потім увійди.
         </p>
       </div>
 

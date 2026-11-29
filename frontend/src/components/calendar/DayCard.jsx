@@ -5,15 +5,26 @@ import { resolveEventColor } from '../../utils/colors';
 import {
   eventToGridPosition,
   formatHours,
+  getViewRange,
   isToday as isTodayFn,
   nowOffsetMinutes,
-  durationMinutes,
   weekdayIndex,
   WEEKDAYS_SHORT,
   toDate,
   toDateParam,
 } from '../../utils/dates';
+import {
+  columnBox,
+  dayHourRange,
+  DEFAULT_END_HOUR,
+  DEFAULT_START_HOUR,
+  isTimedEvent,
+  layoutDay,
+  spanOffset,
+} from '../../utils/dayLayout';
+import { busyMinutes } from '../../utils/eventStats';
 import { eventShape, calendarShape } from '../../utils/propTypes';
+import { WEEK_GRID } from './gridMetrics';
 import HourGrid from './HourGrid';
 import EventBlock from './EventBlock';
 import FreeSlot from './FreeSlot';
@@ -21,7 +32,8 @@ import NowLine from './NowLine';
 import Badge from '../ui/Badge';
 import styles from './DayCard.module.css';
 
-const HOUR_H = 36;
+const HOUR_H = WEEK_GRID.hourSize;
+const COLUMN_GAP = 2;
 const FREE_MS = 60 * 60000;
 const STEP_MS = 30 * 60000;
 const MAX_BADGES = 2;
@@ -55,8 +67,8 @@ export default function DayCard({
   date,
   events,
   calendarsById,
-  startHour = 8,
-  endHour = 20,
+  startHour = null,
+  endHour = null,
   selectedEventId = null,
   onEventClick,
   onSlotClick,
@@ -69,11 +81,13 @@ export default function DayCard({
 }) {
   const today = isTodayFn(date);
   const now = new Date();
-  const allDay = events.filter((e) => e.allDay || !e.startAt);
-  const timed = events.filter((e) => !e.allDay && e.startAt);
-  const busyMinutes = timed
-    .filter((e) => e.type === 'arrangement')
-    .reduce((sum, e) => sum + durationMinutes(e.startAt, e.endAt), 0);
+  const allDay = events.filter((e) => !isTimedEvent(e));
+  const timed = events.filter(isTimedEvent);
+  const ownHours = dayHourRange(timed, date, WEEK_GRID);
+  const firstHour = startHour ?? ownHours.startHour;
+  const lastHour = endHour ?? ownHours.endHour;
+  const blocks = layoutDay(timed, date, WEEK_GRID, { startHour: firstHour, endHour: lastHour });
+  const busy = busyMinutes(timed, getViewRange('day', date));
   const dated = allDay.filter((e) => e.startAt);
   const badges = [
     ...dated.filter((e) => e.type === 'holiday'),
@@ -81,10 +95,11 @@ export default function DayCard({
   ];
   const shownBadges = badges.length > MAX_BADGES ? badges.slice(0, MAX_BADGES - 1) : badges;
   const hiddenBadges = badges.length - shownBadges.length;
-  const nowMin = today ? nowOffsetMinutes(now, startHour, endHour) : null;
+  const nowMin = today ? nowOffsetMinutes(now, firstHour, lastHour) : null;
   const freeSlots =
-    showFreeSlots && today ? findFreeSlots(date, timed, startHour, endHour, now) : [];
-  const gridHeight = (endHour - startHour) * HOUR_H;
+    showFreeSlots && today
+      ? findFreeSlots(date, timed, DEFAULT_START_HOUR, DEFAULT_END_HOUR, now)
+      : [];
 
   return (
     <section
@@ -126,39 +141,35 @@ export default function DayCard({
               + ще {hiddenBadges}
             </Badge>
           ) : null}
-          {badges.length === 0 && busyMinutes > 0 ? (
-            <span className={styles.h}>{formatHours(busyMinutes)}</span>
+          {badges.length === 0 && busy > 0 ? (
+            <span className={styles.h}>{formatHours(busy)}</span>
           ) : null}
         </span>
       </div>
 
       <HourGrid
         day={date}
-        startHour={startHour}
-        endHour={endHour}
+        startHour={firstHour}
+        endHour={lastHour}
         hourHeight={HOUR_H}
         className={styles.grid}
         onSlotClick={onSlotClick}
       >
-        {timed.map((e) => {
-          const { top, height } = eventToGridPosition(e.startAt, e.endAt, {
-            gridStartHour: startHour,
-            hourHeight: HOUR_H,
-          });
+        {blocks.map((block) => {
+          const e = block.event;
           const isForeign = Boolean(e.creator) && e.creator !== currentUserId;
           const author = authorsById && isForeign ? authorsById[e.creator] || null : null;
-          let blockHeight = 22;
-          if (e.type === 'arrangement') blockHeight = height;
-          else if (e.type === 'task') blockHeight = HOUR_H;
-          const clampedTop = Math.max(0, Math.min(top, gridHeight - blockHeight));
+          const { left, width } = columnBox(block, { gap: COLUMN_GAP });
           return (
             <EventBlock
               key={e.id}
               event={e}
               calendar={calendarsById[e.calendar]}
               variant="week"
-              top={clampedTop}
-              height={blockHeight}
+              top={spanOffset(block, firstHour, HOUR_H)}
+              height={block.size}
+              left={left}
+              width={width}
               selected={e.id === selectedEventId}
               author={author}
               onClick={onEventClick}
@@ -169,7 +180,7 @@ export default function DayCard({
         })}
         {freeSlots.map((s) => {
           const { top, height } = eventToGridPosition(s.start, s.end, {
-            gridStartHour: startHour,
+            gridStartHour: firstHour,
             hourHeight: HOUR_H,
           });
           return (

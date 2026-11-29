@@ -8,9 +8,9 @@ import usePeople from '../hooks/usePeople';
 import cx from '../utils/cx';
 import { colorVars } from '../utils/colors';
 import { addMinutes, groupEventsByDay } from '../utils/eventStats';
+import { columnBox, layoutDay, spanOffset, weekHourRange } from '../utils/dayLayout';
 import {
   addDays,
-  eventToGridPosition,
   formatDate,
   formatTime,
   getIsoWeek,
@@ -37,15 +37,15 @@ import HourRuler from '../components/calendar/HourRuler';
 import HourGrid from '../components/calendar/HourGrid';
 import EventBlock from '../components/calendar/EventBlock';
 import NowLine from '../components/calendar/NowLine';
+import { SHARED_GRID } from '../components/calendar/gridMetrics';
 import CalendarSettingsPanel from '../components/calendars/CalendarSettingsPanel';
 import { memberAvatar, ROLE_LABELS } from '../components/calendars/members';
 import styles from './SharedCalendarPage.module.css';
 
-const START_HOUR = 8;
-const END_HOUR = 20;
-const HOUR_H = 48;
+const HOUR_H = SHARED_GRID.hourSize;
 const RULER_W = 52;
-const GRID_H = (END_HOUR - START_HOUR) * HOUR_H;
+const COLUMN_GAP = 2;
+const COLUMN_INSET = 4;
 const ACTIVITY_LIMIT = 6;
 
 function weekTitle(days) {
@@ -64,12 +64,6 @@ function inviteMeta(invite) {
   const date = startAt ? formatDate(startAt, 'short') : null;
   const time = startAt && !allDay ? formatTime(startAt) : null;
   return [date, time, by].filter(Boolean).join(' · ');
-}
-
-function blockHeightFor(event, height) {
-  if (event.type === 'arrangement') return height;
-  if (event.type === 'task') return HOUR_H;
-  return 22;
 }
 
 function activityWhen(date, now) {
@@ -144,6 +138,8 @@ export default function SharedCalendarPage() {
     () => groupEventsByDay(events.filter((e) => !hiddenAuthors.has(e.creator))),
     [events, hiddenAuthors],
   );
+
+  const hours = useMemo(() => weekHourRange(byDay, days, SHARED_GRID), [byDay, days]);
 
   const authorsById = useMemo(() => {
     const map = { ...people };
@@ -325,8 +321,8 @@ export default function SharedCalendarPage() {
 
               <div className={styles.gridWrap}>
                 <HourRuler
-                  startHour={START_HOUR}
-                  endHour={END_HOUR}
+                  startHour={hours.startHour}
+                  endHour={hours.endHour}
                   hourHeight={HOUR_H}
                   width={RULER_W}
                   fontSize={10}
@@ -334,38 +330,42 @@ export default function SharedCalendarPage() {
                 />
                 {days.map((d) => {
                   const today = isToday(d);
-                  const nowMin = today ? nowOffsetMinutes(new Date(), START_HOUR, END_HOUR) : null;
-                  const timed = (byDay.get(d.toDateString()) || []).filter(
-                    (e) => !e.allDay && e.startAt,
+                  const nowMin = today
+                    ? nowOffsetMinutes(new Date(), hours.startHour, hours.endHour)
+                    : null;
+                  const blocks = layoutDay(
+                    byDay.get(d.toDateString()) || [],
+                    d,
+                    SHARED_GRID,
+                    hours,
                   );
                   return (
                     <HourGrid
                       key={d.toISOString()}
                       day={d}
-                      startHour={START_HOUR}
-                      endHour={END_HOUR}
+                      startHour={hours.startHour}
+                      endHour={hours.endHour}
                       hourHeight={HOUR_H}
                       lineColor="var(--line-grid)"
                       className={cx(styles.col, today && styles.colToday)}
                       onSlotClick={canCreate ? onSlotClick : null}
                     >
-                      {timed.map((e) => {
-                        const { top, height } = eventToGridPosition(e.startAt, e.endAt, {
-                          gridStartHour: START_HOUR,
-                          hourHeight: HOUR_H,
+                      {blocks.map((block) => {
+                        const e = block.event;
+                        const { left, width } = columnBox(block, {
+                          gap: COLUMN_GAP,
+                          inset: COLUMN_INSET,
                         });
-                        const blockHeight = blockHeightFor(e, height);
-                        const clampedTop = Math.max(0, Math.min(top, GRID_H - blockHeight));
                         return (
                           <EventBlock
                             key={e.id}
                             event={e}
                             calendar={calendar}
                             variant="week"
-                            top={clampedTop}
-                            height={blockHeight}
-                            left={4}
-                            width="calc(100% - 8px)"
+                            top={spanOffset(block, hours.startHour, HOUR_H)}
+                            height={block.size}
+                            left={left}
+                            width={width}
                             selected={e.id === detailsEventId}
                             author={authorsById[e.creator] || null}
                             onClick={() => openDetails(e.id)}

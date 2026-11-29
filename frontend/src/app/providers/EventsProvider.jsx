@@ -11,7 +11,7 @@ import { normalizeEvent, normalizeInvite, toEventPayload } from '../../utils/nor
 
 export const EventsContext = createContext(null);
 
-const FOCUS_REFETCH_MS = 60 * 1000;
+const FOCUS_REFETCH_MS = 5 * 1000;
 const FLOATING_DEFAULTS = { allDay: true, endAt: null, reminderMinutesBefore: null };
 
 export default function EventsProvider({ children }) {
@@ -64,11 +64,11 @@ export default function EventsProvider({ children }) {
     const onFocus = () => {
       if (Date.now() - lastFetch < FOCUS_REFETCH_MS) return;
       lastFetch = Date.now();
-      setReloadKey((key) => key + 1);
+      refreshCalendars().catch(() => setReloadKey((key) => key + 1));
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [userId]);
+  }, [userId, refreshCalendars]);
 
   const ensureHolidays = useCallback(
     (year) => {

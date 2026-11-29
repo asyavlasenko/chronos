@@ -180,11 +180,7 @@ export default function FloatingTasksCard({ canDrag = true, className = '' }) {
         ) : null}
       </form>
 
-      {active.length ? (
-        <ul className={styles.list}>{active.map(renderSticker)}</ul>
-      ) : (
-        <span className={styles.empty}>Тут живуть справи без дедлайну</span>
-      )}
+      {active.length ? <ul className={styles.list}>{active.map(renderSticker)}</ul> : null}
 
       {hasDraggable ? (
         <span className={styles.hint}>Перетягни справу на дошку, щоб призначити час</span>

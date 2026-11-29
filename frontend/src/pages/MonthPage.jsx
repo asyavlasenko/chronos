@@ -5,10 +5,11 @@ import useAuth from '../hooks/useAuth';
 import useEvents from '../hooks/useEvents';
 import useCalendars from '../hooks/useCalendars';
 import useModals from '../hooks/useModals';
-import { groupEventsByDay, weekSummary } from '../utils/eventStats';
+import { eventOverlapsRange, groupEventsByDay, weekSummary } from '../utils/eventStats';
 import {
   addDays,
   getMonthGridDays,
+  getViewRange,
   startOfMonth,
   toDate,
   weekdayIndex,
@@ -41,8 +42,6 @@ const COUNTRY_NAMES = {
   GB: 'Велика Британія',
 };
 
-const isSameMonth = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
-
 export default function MonthPage() {
   const { date } = useViewDate();
   const { user } = useAuth();
@@ -59,11 +58,12 @@ export default function MonthPage() {
   const { openDetails } = useModals();
 
   const byDay = useMemo(() => groupEventsByDay(events), [events]);
+  const monthRange = useMemo(() => getViewRange('month', date), [date]);
   const monthEvents = useMemo(
-    () => events.filter((e) => e.startAt && isSameMonth(toDate(e.startAt), date)),
-    [events, date],
+    () => events.filter((e) => eventOverlapsRange(e, monthRange)),
+    [events, monthRange],
   );
-  const summary = useMemo(() => weekSummary(monthEvents), [monthEvents]);
+  const summary = useMemo(() => weekSummary(monthEvents, monthRange), [monthEvents, monthRange]);
   const eventsCount = summary.arrangements + summary.reminders;
 
   const seasonHolidays = useMemo(() => {

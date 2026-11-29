@@ -78,11 +78,15 @@ export default function OverviewPage() {
   const byDay = useMemo(() => groupEventsByDay(events), [events]);
   const todayEvents = useMemo(() => byDay.get(today.toDateString()) || [], [byDay, today]);
   const selectedEvents = byDay.get(selectedDay.toDateString()) || [];
-  const summary = useMemo(() => weekSummary(events), [events]);
+  const summary = useMemo(() => weekSummary(events, { from, to }), [events, from, to]);
   const next = useMemo(() => nextUpcoming(todayEvents, now), [todayEvents, now]);
   const weekTasks = useMemo(() => events.filter((e) => e.type === 'task'), [events]);
   const load = useMemo(
-    () => days.map((d) => ({ date: d, minutes: busyMinutes(byDay.get(d.toDateString()) || []) })),
+    () =>
+      days.map((d) => ({
+        date: d,
+        minutes: busyMinutes(byDay.get(d.toDateString()) || [], getViewRange('day', d)),
+      })),
     [days, byDay],
   );
   const upcomingHolidays = useMemo(() => {
