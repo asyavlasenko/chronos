@@ -1,27 +1,55 @@
-// Підрахунки для підсумків: групування по днях, зайнятість, наступна подія, задачі тижня.
-import { durationMinutes, isToday, toDate } from './dates';
+import { addDays, durationMinutes, getViewRange, isToday, startOfDay, toDate } from './dates';
 
 export const addMinutes = (date, minutes) => new Date(toDate(date).getTime() + minutes * 60000);
 
-/** Map<dateString, event[]> за локальним днем startAt (події без дати пропускаються). */
+export function eventInterval(event) {
+  const start = toDate(event.startAt);
+  const end = event.endAt ? toDate(event.endAt) : start;
+  return { start, end: end > start ? end : start };
+}
+
+export function eventDays(event) {
+  if (!event.startAt) return [];
+  const { start, end } = eventInterval(event);
+  const lastMoment = end > start ? new Date(end.getTime() - 1) : start;
+  const lastDay = startOfDay(lastMoment);
+  const days = [];
+  for (let day = startOfDay(start); day <= lastDay; day = addDays(day, 1)) days.push(day);
+  return days;
+}
+
+export function eventOverlapsRange(event, { from, to }) {
+  if (!event.startAt) return false;
+  const { start, end } = eventInterval(event);
+  return start < to && (end > from || start >= from);
+}
+
 export function groupEventsByDay(events) {
   const map = new Map();
   events.forEach((e) => {
-    if (!e.startAt) return;
-    const key = toDate(e.startAt).toDateString();
-    if (!map.has(key)) map.set(key, []);
-    map.get(key).push(e);
+    eventDays(e).forEach((day) => {
+      const key = day.toDateString();
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(e);
+    });
   });
   return map;
 }
 
-export function busyMinutes(events) {
-  return events
-    .filter((e) => e.type === 'arrangement')
-    .reduce((sum, e) => sum + durationMinutes(e.startAt, e.endAt), 0);
+export function minutesWithin(event, { from = null, to = null } = {}) {
+  if (!event.startAt || !event.endAt) return 0;
+  const { start, end } = eventInterval(event);
+  const clippedStart = from && start < from ? from : start;
+  const clippedEnd = to && end > to ? to : end;
+  return Math.max(0, durationMinutes(clippedStart, clippedEnd));
 }
 
-/** Найближча майбутня зустріч/нагадування відносно now. */
+export function busyMinutes(events, range = {}) {
+  return events
+    .filter((e) => e.type === 'arrangement' && !e.allDay)
+    .reduce((sum, e) => sum + minutesWithin(e, range), 0);
+}
+
 export function nextUpcoming(events, now = new Date()) {
   return (
     events
@@ -32,20 +60,25 @@ export function nextUpcoming(events, now = new Date()) {
   );
 }
 
-/** Поточна подія (now усередині [startAt, endAt)). */
 export function currentEvent(events, now = new Date()) {
   return (
     events.find(
-      (e) => e.type === 'arrangement' && toDate(e.startAt) <= now && toDate(e.endAt) > now,
+      (e) =>
+        e.type === 'arrangement' &&
+        Boolean(e.startAt) &&
+        Boolean(e.endAt) &&
+        toDate(e.startAt) <= now &&
+        toDate(e.endAt) > now,
     ) || null
   );
 }
 
-export function weekSummary(events) {
+export function weekSummary(events, range = {}, now = new Date()) {
   const tasks = events.filter((e) => e.type === 'task');
-  const todays = events.filter((e) => e.startAt && isToday(e.startAt));
+  const today = getViewRange('day', now);
+  const todays = events.filter((e) => eventOverlapsRange(e, today));
   return {
-    busyMinutes: busyMinutes(events),
+    busyMinutes: busyMinutes(events, range),
     tasksTotal: tasks.length,
     tasksDone: tasks.filter((t) => t.isCompleted).length,
     todayEvents: todays.filter((e) => e.type === 'arrangement' || e.type === 'reminder').length,
@@ -56,11 +89,10 @@ export function weekSummary(events) {
   };
 }
 
-/** Учасники події → елементи для AvatarStack, використовуючи довідник людей. */
 export function participantsToAvatars(participants = [], people = {}) {
-  return participants.map((p) => {
+  return (participants || []).map((p) => {
     const person = p.user ? people[p.user] : null;
-    const name = p.name || person?.name || p.email;
+    const name = p.name || person?.name || p.email || '';
     return {
       id: p.user || p.email,
       initials: person?.initials || name.slice(0, 2).toUpperCase(),
@@ -70,10 +102,6 @@ export function participantsToAvatars(participants = [], people = {}) {
   });
 }
 
-/**
- * Вільні вікна ≥ minMinutes між подіями дня в межах [startHour, endHour); для сьогодні — від «зараз».
- * @returns {Array<{ start: Date, end: Date }>}
- */
 export function findFreeSlots(
   day,
   events,

@@ -1,24 +1,65 @@
-// TODO(@nastia): контролери auth. Кожен — заглушка 501; замінюй по одному, логіка — в auth.service.js.
-// Refresh-токен кладеться в httpOnly cookie (SameSite=Lax, secure у production), access — у тілі відповіді.
+import asyncHandler from '../../utils/asyncHandler.js';
+import { REFRESH_COOKIE, clearRefreshCookie, setRefreshCookie } from './auth.cookies.js';
+import * as authService from './auth.service.js';
 
-export const register = (req, res) =>
-  res.status(501).json({ status: 'error', message: 'TODO(@nastia): POST /api/auth/register' });
+const withPreview = (body, previewUrl) => (previewUrl ? { ...body, previewUrl } : body);
 
-export const login = (req, res) =>
-  res.status(501).json({ status: 'error', message: 'TODO(@nastia): POST /api/auth/login' });
-
-export const logout = (req, res) =>
-  res.status(501).json({ status: 'error', message: 'TODO(@nastia): POST /api/auth/logout' });
-
-export const refresh = (req, res) =>
-  res.status(501).json({ status: 'error', message: 'TODO(@nastia): POST /api/auth/refresh' });
-
-export const requestPasswordReset = (req, res) =>
+export const register = asyncHandler(async (req, res) => {
+  const { user, previewUrl } = await authService.register(req.body);
   res
-    .status(501)
-    .json({ status: 'error', message: 'TODO(@nastia): POST /api/auth/password-reset' });
+    .status(201)
+    .json(
+      withPreview(
+        { message: 'Ми надіслали лист із посиланням для підтвердження', email: user.email },
+        previewUrl,
+      ),
+    );
+});
 
-export const confirmPasswordReset = (req, res) =>
+export const verifyEmail = asyncHandler(async (req, res) => {
+  const { email } = await authService.verifyEmail(req.body.token);
+  res.json({ message: 'Email підтверджено. Тепер можна увійти', email });
+});
+
+export const resendVerification = asyncHandler(async (req, res) => {
+  const previewUrl = await authService.resendVerification(req.body);
   res
-    .status(501)
-    .json({ status: 'error', message: 'TODO(@nastia): POST /api/auth/password-reset/confirm' });
+    .status(202)
+    .json(
+      withPreview({ message: 'Якщо цей email чекає підтвердження, лист уже в дорозі' }, previewUrl),
+    );
+});
+
+export const login = asyncHandler(async (req, res) => {
+  const { remember, ...credentials } = req.body;
+  const { user, accessToken, refreshToken } = await authService.login(credentials, { remember });
+  setRefreshCookie(res, refreshToken, remember);
+  res.json({ user, accessToken });
+});
+
+export const refresh = asyncHandler(async (req, res) => {
+  try {
+    const result = await authService.refresh(req.cookies[REFRESH_COOKIE]);
+    setRefreshCookie(res, result.refreshToken, result.remember);
+    res.json({ user: result.user, accessToken: result.accessToken });
+  } catch (err) {
+    clearRefreshCookie(res);
+    throw err;
+  }
+});
+
+export const logout = (req, res) => {
+  clearRefreshCookie(res);
+  res.status(204).end();
+};
+
+export const requestPasswordReset = asyncHandler(async (req, res) => {
+  await authService.requestPasswordReset(req.body.email);
+  res.status(202).json({ message: 'Якщо такий email існує, лист уже в дорозі' });
+});
+
+export const confirmPasswordReset = asyncHandler(async (req, res) => {
+  await authService.confirmPasswordReset(req.body);
+  clearRefreshCookie(res);
+  res.status(204).end();
+});

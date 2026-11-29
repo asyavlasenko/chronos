@@ -1,7 +1,7 @@
-/* MobileTabBar. Дизайн: 16-mobile.html */
 .bar {
   display: none;
 }
+
 @media (max-width: 767px) {
   .bar {
     position: fixed;
@@ -19,6 +19,7 @@
     align-items: center;
   }
 }
+
 .item {
   display: flex;
   flex-direction: column;
@@ -28,21 +29,26 @@
   color: var(--ink-secondary);
   min-width: 56px;
 }
+
 .item:hover {
   color: var(--ink);
 }
+
 .icon {
   display: flex;
   padding: 6px 14px;
   border-radius: 12px;
 }
+
 .active {
   color: var(--ink);
 }
+
 .active .icon {
   background: var(--dark);
   color: var(--ink-on-dark);
 }
+
 .label {
   font-size: var(--fs-10);
   font-weight: var(--fw-semibold);

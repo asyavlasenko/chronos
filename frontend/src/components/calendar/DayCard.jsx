@@ -1,17 +1,30 @@
-// Дизайн: 02-week-cards.html (картка дня: шапка 70px, сітка 36px/год, події, «+ Додати»; сьогодні — темна шапка + --ring-today)
 import PropTypes from 'prop-types';
+import { Link } from 'react-router-dom';
 import cx from '../../utils/cx';
+import { resolveEventColor } from '../../utils/colors';
 import {
   eventToGridPosition,
   formatHours,
+  getViewRange,
   isToday as isTodayFn,
   nowOffsetMinutes,
-  durationMinutes,
   weekdayIndex,
   WEEKDAYS_SHORT,
   toDate,
+  toDateParam,
 } from '../../utils/dates';
+import {
+  columnBox,
+  dayHourRange,
+  DEFAULT_END_HOUR,
+  DEFAULT_START_HOUR,
+  isTimedEvent,
+  layoutDay,
+  spanOffset,
+} from '../../utils/dayLayout';
+import { busyMinutes } from '../../utils/eventStats';
 import { eventShape, calendarShape } from '../../utils/propTypes';
+import { WEEK_GRID } from './gridMetrics';
 import HourGrid from './HourGrid';
 import EventBlock from './EventBlock';
 import FreeSlot from './FreeSlot';
@@ -19,23 +32,34 @@ import NowLine from './NowLine';
 import Badge from '../ui/Badge';
 import styles from './DayCard.module.css';
 
-const HOUR_H = 36;
+const HOUR_H = WEEK_GRID.hourSize;
+const COLUMN_GAP = 2;
+const FREE_MS = 60 * 60000;
+const STEP_MS = 30 * 60000;
+const MAX_BADGES = 2;
 
-/** Вільні вікна ≥ 60 хв між подіями дня в межах сітки (лише для сьогодні, як у мокапі). */
+function badgeLabel(event) {
+  return event.type === 'task' && event.isDeadline ? 'Дедлайн' : event.title;
+}
+
+function badgeColor(event, calendar) {
+  if (event.type === 'holiday') return 'holidays';
+  return resolveEventColor(event, calendar).key;
+}
+
 function findFreeSlots(day, timed, startHour, endHour, now) {
   const slots = [];
   const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate(), startHour);
   const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), endHour);
-  let cursor =
-    now > dayStart ? new Date(Math.ceil(now.getTime() / (30 * 60000)) * 30 * 60000) : dayStart;
+  let cursor = now > dayStart ? new Date(Math.ceil(now.getTime() / STEP_MS) * STEP_MS) : dayStart;
   const sorted = [...timed].sort((a, b) => toDate(a.startAt) - toDate(b.startAt));
   sorted.forEach((e) => {
     const s = toDate(e.startAt);
     const en = e.endAt ? toDate(e.endAt) : s;
-    if (s - cursor >= 60 * 60000) slots.push({ start: new Date(cursor), end: new Date(s) });
+    if (s - cursor >= FREE_MS) slots.push({ start: new Date(cursor), end: new Date(s) });
     if (en > cursor) cursor = en;
   });
-  if (dayEnd - cursor >= 60 * 60000) slots.push({ start: new Date(cursor), end: dayEnd });
+  if (dayEnd - cursor >= FREE_MS) slots.push({ start: new Date(cursor), end: dayEnd });
   return slots.slice(0, 2);
 }
 
@@ -43,28 +67,39 @@ export default function DayCard({
   date,
   events,
   calendarsById,
-  startHour = 8,
-  endHour = 20,
+  startHour = null,
+  endHour = null,
   selectedEventId = null,
   onEventClick,
   onSlotClick,
   onToggleComplete = null,
+  canComplete = null,
   showFreeSlots = true,
   authorsById = null,
+  currentUserId = null,
   className = '',
 }) {
   const today = isTodayFn(date);
   const now = new Date();
-  const allDay = events.filter((e) => e.allDay || !e.startAt);
-  const timed = events.filter((e) => !e.allDay && e.startAt);
-  const busyMinutes = timed
-    .filter((e) => e.type === 'arrangement')
-    .reduce((sum, e) => sum + durationMinutes(e.startAt, e.endAt), 0);
-  const deadline = allDay.find((e) => e.type === 'task' && e.isDeadline);
-  const holiday = allDay.find((e) => e.type === 'holiday');
-  const nowMin = today ? nowOffsetMinutes(now, startHour, endHour) : null;
+  const allDay = events.filter((e) => !isTimedEvent(e));
+  const timed = events.filter(isTimedEvent);
+  const ownHours = dayHourRange(timed, date, WEEK_GRID);
+  const firstHour = startHour ?? ownHours.startHour;
+  const lastHour = endHour ?? ownHours.endHour;
+  const blocks = layoutDay(timed, date, WEEK_GRID, { startHour: firstHour, endHour: lastHour });
+  const busy = busyMinutes(timed, getViewRange('day', date));
+  const dated = allDay.filter((e) => e.startAt);
+  const badges = [
+    ...dated.filter((e) => e.type === 'holiday'),
+    ...dated.filter((e) => e.type !== 'holiday'),
+  ];
+  const shownBadges = badges.length > MAX_BADGES ? badges.slice(0, MAX_BADGES - 1) : badges;
+  const hiddenBadges = badges.length - shownBadges.length;
+  const nowMin = today ? nowOffsetMinutes(now, firstHour, lastHour) : null;
   const freeSlots =
-    showFreeSlots && today ? findFreeSlots(date, timed, startHour, endHour, now) : [];
+    showFreeSlots && today
+      ? findFreeSlots(date, timed, DEFAULT_START_HOUR, DEFAULT_END_HOUR, now)
+      : [];
 
   return (
     <section
@@ -72,7 +107,7 @@ export default function DayCard({
       aria-label={`${WEEKDAYS_SHORT[weekdayIndex(date)]} ${date.getDate()}${today ? ', сьогодні' : ''}`}
     >
       <div className={styles.head}>
-        <div>
+        <div className={styles.day}>
           <span className={styles.w}>
             {WEEKDAYS_SHORT[weekdayIndex(date)]}
             {today ? ' · сьогодні' : ''}
@@ -80,64 +115,72 @@ export default function DayCard({
           <span className={styles.n}>{date.getDate()}</span>
         </div>
         <span className={styles.right}>
-          {holiday ? (
-            <Badge variant="tint" color="holidays" size="sm">
-              {holiday.title}
-            </Badge>
-          ) : null}
-          {deadline ? (
+          {shownBadges.map((e) => (
             <Badge
+              key={e.id}
+              as="button"
+              type="button"
               variant="tint"
-              color={calendarsById[deadline.calendar]?.color || 'purple'}
+              color={badgeColor(e, calendarsById[e.calendar])}
               size="sm"
+              title={e.title}
+              className={styles.badge}
+              onClick={() => onEventClick(e)}
             >
-              Дедлайн
+              {badgeLabel(e)}
+            </Badge>
+          ))}
+          {hiddenBadges > 0 ? (
+            <Badge
+              as={Link}
+              to={`/calendar/day?date=${toDateParam(date)}`}
+              variant="muted"
+              size="sm"
+              className={styles.badge}
+            >
+              + ще {hiddenBadges}
             </Badge>
           ) : null}
-          {!holiday && !deadline && busyMinutes > 0 ? (
-            <span className={styles.h}>{formatHours(busyMinutes)}</span>
+          {badges.length === 0 && busy > 0 ? (
+            <span className={styles.h}>{formatHours(busy)}</span>
           ) : null}
         </span>
       </div>
 
       <HourGrid
         day={date}
-        startHour={startHour}
-        endHour={endHour}
+        startHour={firstHour}
+        endHour={lastHour}
         hourHeight={HOUR_H}
         className={styles.grid}
         onSlotClick={onSlotClick}
       >
-        {timed.map((e) => {
-          const { top, height } = eventToGridPosition(e.startAt, e.endAt, {
-            gridStartHour: startHour,
-            hourHeight: HOUR_H,
-          });
-          const author =
-            authorsById && e.creator && e.creator !== 'u-me' ? authorsById[e.creator] : null;
-          let blockHeight = 22;
-          if (e.type === 'arrangement') blockHeight = height;
-          else if (e.type === 'task') blockHeight = HOUR_H;
-          const gridHeight = (endHour - startHour) * HOUR_H;
-          const clampedTop = Math.max(0, Math.min(top, gridHeight - blockHeight));
+        {blocks.map((block) => {
+          const e = block.event;
+          const isForeign = Boolean(e.creator) && e.creator !== currentUserId;
+          const author = authorsById && isForeign ? authorsById[e.creator] || null : null;
+          const { left, width } = columnBox(block, { gap: COLUMN_GAP });
           return (
             <EventBlock
               key={e.id}
               event={e}
               calendar={calendarsById[e.calendar]}
               variant="week"
-              top={clampedTop}
-              height={blockHeight}
+              top={spanOffset(block, firstHour, HOUR_H)}
+              height={block.size}
+              left={left}
+              width={width}
               selected={e.id === selectedEventId}
               author={author}
               onClick={onEventClick}
               onToggleComplete={onToggleComplete}
+              completable={canComplete ? canComplete(e) : true}
             />
           );
         })}
         {freeSlots.map((s) => {
           const { top, height } = eventToGridPosition(s.start, s.end, {
-            gridStartHour: startHour,
+            gridStartHour: firstHour,
             hourHeight: HOUR_H,
           });
           return (
@@ -178,6 +221,7 @@ DayCard.propTypes = {
   onEventClick: PropTypes.func.isRequired,
   onSlotClick: PropTypes.func.isRequired,
   onToggleComplete: PropTypes.func,
+  canComplete: PropTypes.func,
   showFreeSlots: PropTypes.bool,
   authorsById: PropTypes.objectOf(
     PropTypes.shape({
@@ -186,5 +230,6 @@ DayCard.propTypes = {
       color: PropTypes.string,
     }),
   ),
+  currentUserId: PropTypes.string,
   className: PropTypes.string,
 };

@@ -1,8 +1,6 @@
-// Дизайн: design/screens/07-tasks.html
-// Задачі: заголовок із фільтрами за календарями, швидке додавання, групи Сьогодні / Цього тижня / Без дати / Виконані,
-// праворуч — підсумок тижня (темна картка), «За календарями», «Показувати».
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { parseApiError } from '../api/errors';
 import useAuth from '../hooks/useAuth';
 import useEvents from '../hooks/useEvents';
 import useCalendars from '../hooks/useCalendars';
@@ -12,7 +10,6 @@ import {
   addDays,
   formatDate,
   isToday,
-  parseDateParam,
   startOfDay,
   startOfWeek,
   toDate,
@@ -30,9 +27,16 @@ import Chip from '../components/ui/Chip';
 import Badge from '../components/ui/Badge';
 import Icon from '../components/ui/Icon';
 import TaskRow from '../components/tasks/TaskRow';
+import {
+  canModifyEvent,
+  combineDateTime,
+  isWritableCalendar,
+  pickWritableCalendarId,
+} from '../modals/eventFormUtils';
 import styles from './TasksPage.module.css';
 
 const TASK_TYPES = ['task'];
+const byNewest = (a, b) => toDate(b.createdAt || b.startAt) - toDate(a.createdAt || a.startAt);
 const WEEKDAYS_LOCATIVE = [
   'у понеділок',
   'у вівторок',
@@ -42,9 +46,18 @@ const WEEKDAYS_LOCATIVE = [
   'у суботу',
   'у неділю',
 ];
+const ERROR_FIELDS = { title: 'title', startAt: 'date' };
 const pluralActive = (n) => `${n} ${plural(n, ['активна', 'активні', 'активних'])}`;
 
-/** «1 дедлайн у неділю» · «2 дедлайни» · «без дедлайнів» */
+function sectionKey(task, weekFrom, weekTo) {
+  if (task.isFloating) return 'floating';
+  if (!task.startAt) return 'later';
+  if (isToday(task.startAt)) return 'today';
+  const start = toDate(task.startAt);
+  if (start < weekFrom) return 'overdue';
+  return start < weekTo ? 'week' : 'later';
+}
+
 function deadlinesText(deadlines) {
   if (deadlines.length === 0) return 'без дедлайнів';
   if (deadlines.length === 1) {
@@ -57,97 +70,133 @@ export default function TasksPage() {
   const [searchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
   const { user } = useAuth();
+  const userId = user?.id || null;
   const weekStartsOn = user?.weekStartsOn ?? 1;
   const timeFormat = user?.timeFormat ?? '24h';
   const { calendars, byId } = useCalendars();
-  const { openDetails, openQuickCreate } = useModals();
-  const { events: tasks, createEvent, toggleCompleted } = useEvents({ types: TASK_TYPES, q });
-  // Усі задачі без пошуку — для пілюль-фільтрів і підсумків праворуч
-  const { events: allTasks } = useEvents({ types: TASK_TYPES });
+  const { openDetails } = useModals();
+  const {
+    events: tasks,
+    createEvent,
+    toggleCompleted,
+  } = useEvents({ types: TASK_TYPES, q, includeFloating: true });
+  const { events: allTasks } = useEvents({ types: TASK_TYPES, includeFloating: true });
 
   const today = useMemo(() => startOfDay(new Date()), []);
   const weekFrom = useMemo(() => startOfWeek(today, weekStartsOn), [today, weekStartsOn]);
   const weekTo = useMemo(() => addDays(weekFrom, 7), [weekFrom]);
   const inWeek = (value) => Boolean(value) && toDate(value) >= weekFrom && toDate(value) < weekTo;
 
-  // --- Фільтри (локальний стан) ---
   const [calFilter, setCalFilter] = useState('all');
   const [showDone, setShowDone] = useState(true);
-  const [showNoDate, setShowNoDate] = useState(true);
   const [highOnly, setHighOnly] = useState(false);
   const [allDone, setAllDone] = useState(false);
 
-  // --- Швидке додавання ---
   const editableCalendars = useMemo(
-    () => calendars.filter((c) => !c.isReadOnly && !c.isHidden && c.myRole !== 'viewer'),
+    () => calendars.filter((c) => isWritableCalendar(c) && !c.isHidden),
     [calendars],
   );
   const [title, setTitle] = useState('');
-  const [calendarId, setCalendarId] = useState(
-    () => (editableCalendars.find((c) => c.isMain) || editableCalendars[0])?.id || '',
-  );
-  const [withDate, setWithDate] = useState(false);
+  const [preferredCalendar, setPreferredCalendar] = useState('');
   const [dateStr, setDateStr] = useState(() => toDateParam(today));
-  const [error, setError] = useState('');
+  const [isDateless, setIsDateless] = useState(false);
+  const [error, setError] = useState(null);
+  const [isAdding, setIsAdding] = useState(false);
+  const isMounted = useRef(true);
+  const inFlight = useRef(false);
+  const calendarId = pickWritableCalendarId(editableCalendars, preferredCalendar);
 
-  const onSubmit = (e) => {
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
+
+  const onSubmit = async (e) => {
     e.preventDefault();
+    if (inFlight.current) return;
+
     const name = title.trim();
+    const startAt = isDateless ? null : combineDateTime(dateStr);
     if (!name) {
-      setError('Вкажи назву задачі');
+      setError({ field: 'title', text: 'Вкажи назву задачі' });
       return;
     }
-    createEvent({
-      type: 'task',
-      title: name,
-      calendar: calendarId,
-      startAt: withDate ? parseDateParam(dateStr) : null,
-      endAt: null,
-      allDay: true,
-      priority: 'medium',
-      isCompleted: false,
-    });
-    setTitle('');
-    setError('');
+    if (!isDateless && !startAt) {
+      setError({ field: 'date', text: 'Вкажи дату' });
+      return;
+    }
+    if (!calendarId) {
+      setError({ field: null, text: 'Немає календаря, у який можна додати задачу' });
+      return;
+    }
+
+    inFlight.current = true;
+    setIsAdding(true);
+    setError(null);
+    try {
+      const when = isDateless ? { isFloating: true } : { startAt, allDay: true };
+      await createEvent({
+        type: 'task',
+        title: name,
+        calendar: calendarId,
+        priority: 'medium',
+        ...when,
+      });
+      if (isMounted.current) setTitle('');
+    } catch (err) {
+      const { message, fields } = parseApiError(err);
+      const [path] = Object.keys(fields);
+      if (isMounted.current) {
+        setError({ field: ERROR_FIELDS[path] || null, text: fields[path] || message });
+      }
+    } finally {
+      inFlight.current = false;
+      if (isMounted.current) setIsAdding(false);
+    }
   };
 
-  const schedule = (task) => openQuickCreate({ date: today, title: task.title, taskId: task.id });
+  const canModify = (task) => canModifyEvent(task, byId[task.calendar], userId);
 
-  // --- Групи ---
+  const taskCalendars = calendars.filter((c) => allTasks.some((t) => t.calendar === c.id));
+  const activeFilter = taskCalendars.some((c) => c.id === calFilter) ? calFilter : 'all';
+
   const visible = useMemo(
     () =>
       tasks
-        .filter((t) => calFilter === 'all' || t.calendar === calFilter)
+        .filter((t) => activeFilter === 'all' || t.calendar === activeFilter)
         .filter((t) => !highOnly || t.priority === 'high'),
-    [tasks, calFilter, highOnly],
+    [tasks, activeFilter, highOnly],
   );
   const active = visible.filter((t) => !t.isCompleted);
-  const todayList = active.filter((t) => t.startAt && isToday(t.startAt));
-  const overdueList = active.filter((t) => t.startAt && toDate(t.startAt) < weekFrom);
-  const weekList = active.filter((t) => inWeek(t.startAt) && !isToday(t.startAt));
-  const laterList = active.filter((t) => t.startAt && toDate(t.startAt) >= weekTo);
-  const noDateList = active.filter((t) => !t.startAt);
+  const inSection = (key) => (t) => sectionKey(t, weekFrom, weekTo) === key;
+  const todayList = active.filter(inSection('today'));
+  const overdueList = active.filter(inSection('overdue'));
+  const weekList = active.filter(inSection('week'));
+  const laterList = active.filter(inSection('later'));
+  const floatingList = active.filter(inSection('floating')).sort(byNewest);
   const doneAll = visible.filter((t) => t.isCompleted);
   const doneWeek = doneAll.filter((t) => inWeek(t.completedAt));
   const doneList = allDone ? doneAll : doneWeek;
 
-  // --- Підсумки (незалежно від фільтрів і пошуку) ---
   const activeAll = allTasks.filter((t) => !t.isCompleted);
   const doneWeekCount = allTasks.filter((t) => t.isCompleted && inWeek(t.completedAt)).length;
   const weekTasks = allTasks.filter(
-    (t) => inWeek(t.startAt) || (t.isCompleted && inWeek(t.completedAt)),
+    (t) => (!t.isFloating && inWeek(t.startAt)) || (t.isCompleted && inWeek(t.completedAt)),
   );
   const weekDoneCount = weekTasks.filter((t) => t.isCompleted).length;
-  const todayCount = activeAll.filter((t) => t.startAt && isToday(t.startAt)).length;
+  const todayCount = activeAll.filter(inSection('today')).length;
   const deadlines = activeAll.filter((t) => t.isDeadline && inWeek(t.startAt));
   const progress = weekTasks.length ? Math.round((weekDoneCount / weekTasks.length) * 100) : 0;
 
-  const taskCalendars = calendars.filter((c) => allTasks.some((t) => t.calendar === c.id));
   const perCalendar = taskCalendars
     .map((c) => ({ calendar: c, count: activeAll.filter((t) => t.calendar === c.id).length }))
     .filter((row) => row.count > 0);
 
-  const selectedCalendar = byId[calendarId];
+  const selectedCalendar = byId[calendarId] || null;
+  const titleInvalid = error?.field === 'title';
+  const dateInvalid = error?.field === 'date';
   const calendarOptions = editableCalendars.map((c) => ({ value: c.id, label: c.name }));
 
   const sections = [
@@ -185,12 +234,10 @@ export default function TasksPage() {
       hidden: laterList.length === 0,
     },
     {
-      key: 'nodate',
-      title: 'Без дати',
-      subtitle: 'перетягни в календар, щоб запланувати',
-      list: noDateList,
-      hidden: !showNoDate,
-      empty: 'Усі задачі заплановані',
+      key: 'floating',
+      title: 'Колись',
+      subtitle: 'без дедлайну',
+      list: floatingList,
     },
     {
       key: 'done',
@@ -220,9 +267,9 @@ export default function TasksPage() {
           <div className={styles.filters} role="group" aria-label="Фільтр за календарем">
             <PillButton
               size="xxs"
-              variant={calFilter === 'all' ? 'primary' : 'white'}
-              className={cx(calFilter !== 'all' && styles.filterOff)}
-              aria-pressed={calFilter === 'all'}
+              variant={activeFilter === 'all' ? 'primary' : 'white'}
+              className={cx(activeFilter !== 'all' && styles.filterOff)}
+              aria-pressed={activeFilter === 'all'}
               onClick={() => setCalFilter('all')}
             >
               Усі
@@ -231,9 +278,9 @@ export default function TasksPage() {
               <PillButton
                 key={c.id}
                 size="xxs"
-                variant={calFilter === c.id ? 'primary' : 'white'}
-                className={cx(calFilter !== c.id && styles.filterOff)}
-                aria-pressed={calFilter === c.id}
+                variant={activeFilter === c.id ? 'primary' : 'white'}
+                className={cx(activeFilter !== c.id && styles.filterOff)}
+                aria-pressed={activeFilter === c.id}
                 onClick={() => setCalFilter(c.id)}
               >
                 {c.name}
@@ -256,34 +303,53 @@ export default function TasksPage() {
             <Input
               id="new-task-title"
               size="sm"
+              maxLength={120}
               placeholder="Нова задача… напр., «Оновити README до п'ятниці»"
               aria-label="Нова задача"
               value={title}
+              readOnly={isAdding}
               onChange={(e) => {
                 setTitle(e.target.value);
-                if (error) setError('');
+                if (error) setError(null);
               }}
-              invalid={Boolean(error)}
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? 'new-task-error' : undefined}
+              invalid={titleInvalid}
+              aria-invalid={titleInvalid}
+              aria-describedby={titleInvalid ? 'new-task-error' : undefined}
               className={styles.titleInput}
             />
-            {withDate ? (
+            <Chip
+              variant="plain"
+              label="Без дати"
+              checked={isDateless}
+              onChange={(value) => {
+                setIsDateless(value);
+                if (error) setError(null);
+              }}
+              className={styles.dateless}
+            />
+            {isDateless ? null : (
               <Input
                 type="date"
                 size="xs"
                 aria-label="Дата задачі"
                 value={dateStr}
-                onChange={(e) => setDateStr(e.target.value)}
+                readOnly={isAdding}
+                onChange={(e) => {
+                  setDateStr(e.target.value);
+                  if (error) setError(null);
+                }}
+                invalid={dateInvalid}
+                aria-invalid={dateInvalid}
+                aria-describedby={dateInvalid ? 'new-task-error' : undefined}
                 className={styles.dateInput}
               />
-            ) : null}
+            )}
             <Select
               size="xs"
               aria-label="Календар"
               options={calendarOptions}
               value={calendarId}
-              onChange={setCalendarId}
+              onChange={setPreferredCalendar}
               leading={
                 <span
                   className={styles.dot}
@@ -292,22 +358,13 @@ export default function TasksPage() {
               }
               className={styles.calSelect}
             />
-            <PillButton
-              variant="secondary"
-              size="xs"
-              aria-pressed={!withDate}
-              className={cx(withDate && styles.dateOff)}
-              onClick={() => setWithDate((v) => !v)}
-            >
-              Без дати
-            </PillButton>
-            <PillButton variant="primary" size="xs" type="submit">
-              Додати
+            <PillButton variant="primary" size="xs" type="submit" disabled={isAdding}>
+              {isAdding ? 'Додаємо…' : 'Додати'}
             </PillButton>
           </div>
           {error ? (
             <span id="new-task-error" className={styles.error} role="alert">
-              {error}
+              {error.text}
             </span>
           ) : null}
         </Card>
@@ -337,8 +394,8 @@ export default function TasksPage() {
                   calendar={byId[t.calendar]}
                   timeFormat={timeFormat}
                   onToggleComplete={toggleCompleted}
+                  canToggle={canModify(t)}
                   onOpen={openDetails}
-                  onSchedule={schedule}
                 />
               ))}
               {s.list.length === 0 && s.empty ? (
@@ -383,7 +440,6 @@ export default function TasksPage() {
         <Card gap={8}>
           <span className={styles.sideTitle}>Показувати</span>
           <Chip variant="plain" label="Виконані" checked={showDone} onChange={setShowDone} />
-          <Chip variant="plain" label="Без дати" checked={showNoDate} onChange={setShowNoDate} />
           <Chip
             variant="plain"
             label="Лише з високим пріоритетом"

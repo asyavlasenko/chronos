@@ -1,5 +1,3 @@
-// Дизайн: design/screens/02-week-cards.html
-// Календар · Тиждень (картки): чіпи-підсумки, фільтри календарів, 7 карток днів із годинною сіткою 36px/год.
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useViewDate from '../hooks/useViewDate';
@@ -7,22 +5,23 @@ import useAuth from '../hooks/useAuth';
 import useEvents from '../hooks/useEvents';
 import useCalendars from '../hooks/useCalendars';
 import useModals from '../hooks/useModals';
-import { people } from '../mocks/data';
+import usePeople from '../hooks/usePeople';
 import { addMinutes, groupEventsByDay, nextUpcoming, weekSummary } from '../utils/eventStats';
 import { formatRelative, getViewRange, getWeekDays, formatHours } from '../utils/dates';
+import { weekHourRange } from '../utils/dayLayout';
 import { pluralEvents } from '../utils/text';
 import Badge from '../components/ui/Badge';
 import Chip from '../components/ui/Chip';
 import HourRuler from '../components/calendar/HourRuler';
 import DayCard from '../components/calendar/DayCard';
+import { WEEK_GRID } from '../components/calendar/gridMetrics';
+import { canModifyEvent } from '../modals/eventFormUtils';
 import styles from './WeekPage.module.css';
-
-const START_HOUR = 8;
-const END_HOUR = 20;
 
 export default function WeekPage() {
   const { date } = useViewDate();
   const { user } = useAuth();
+  const people = usePeople();
   const [searchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
   const weekStartsOn = user?.weekStartsOn ?? 1;
@@ -36,10 +35,12 @@ export default function WeekPage() {
   const { openDetails, openQuickCreate, detailsEventId } = useModals();
 
   const byDay = useMemo(() => groupEventsByDay(events), [events]);
-  const summary = useMemo(() => weekSummary(events), [events]);
+  const hours = useMemo(() => weekHourRange(byDay, days, WEEK_GRID), [byDay, days]);
+  const summary = useMemo(() => weekSummary(events, { from, to }), [events, from, to]);
   const next = useMemo(() => nextUpcoming(events), [events]);
   const todayCount = summary.todayEvents;
 
+  const canComplete = (e) => canModifyEvent(e, byId[e.calendar], user?.id);
   const onSlotClick = (start) =>
     openQuickCreate({
       date: start,
@@ -71,6 +72,7 @@ export default function WeekPage() {
             label={c.id === 'holidays' ? 'Свята' : c.name}
             checked={!c.isHidden}
             onChange={() => toggleVisibility(c.id)}
+            disabled={c.isMain}
             color={c.color}
           />
         ))}
@@ -78,9 +80,9 @@ export default function WeekPage() {
 
       <div className={styles.days}>
         <HourRuler
-          startHour={START_HOUR}
-          endHour={END_HOUR}
-          hourHeight={36}
+          startHour={hours.startHour}
+          endHour={hours.endHour}
+          hourHeight={WEEK_GRID.hourSize}
           width={44}
           fontSize={10}
           topOffset={70}
@@ -91,13 +93,15 @@ export default function WeekPage() {
             date={d}
             events={byDay.get(d.toDateString()) || []}
             calendarsById={byId}
-            startHour={START_HOUR}
-            endHour={END_HOUR}
+            startHour={hours.startHour}
+            endHour={hours.endHour}
             selectedEventId={detailsEventId}
             onEventClick={(e) => openDetails(e.id)}
             onSlotClick={onSlotClick}
             onToggleComplete={(e) => toggleCompleted(e.id)}
+            canComplete={canComplete}
             authorsById={people}
+            currentUserId={user?.id}
           />
         ))}
       </div>

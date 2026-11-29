@@ -1,6 +1,3 @@
-// Дизайн: design/screens/04-day.html
-// Календар · День: сітка 64px/год з великими блоками (опис, аватари, «Приєднатись · 48 хв»), вільні вікна
-// пунктиром, лінія «зараз»; праворуч — «Наступна», міні-місяць і «Далі цього тижня».
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useViewDate from '../hooks/useViewDate';
@@ -8,14 +5,25 @@ import useAuth from '../hooks/useAuth';
 import useEvents from '../hooks/useEvents';
 import useCalendars from '../hooks/useCalendars';
 import useModals from '../hooks/useModals';
-import { people } from '../mocks/data';
+import useNow from '../hooks/useNow';
+import usePeople from '../hooks/usePeople';
 import {
   addMinutes,
   currentEvent,
+  eventDays,
   groupEventsByDay,
   nextUpcoming,
   participantsToAvatars,
 } from '../utils/eventStats';
+import {
+  columnBox,
+  dayHourRange,
+  DEFAULT_END_HOUR,
+  DEFAULT_START_HOUR,
+  isTimedEvent,
+  layoutDay,
+  spanOffset,
+} from '../utils/dayLayout';
 import {
   addMonths,
   durationMinutes,
@@ -47,28 +55,17 @@ import EventBlock from '../components/calendar/EventBlock';
 import FreeSlot from '../components/calendar/FreeSlot';
 import NowLine from '../components/calendar/NowLine';
 import MiniMonth from '../components/calendar/MiniMonth';
+import { DAY_GRID } from '../components/calendar/gridMetrics';
+import { canModifyEvent } from '../modals/eventFormUtils';
 import styles from './DayPage.module.css';
 
-const START_HOUR = 8;
-const END_HOUR = 20;
-const HOUR_H = 64;
-const GRID_H = (END_HOUR - START_HOUR) * HOUR_H;
-const TASK_H = 56;
-const REMINDER_H = 36;
+const HOUR_H = DAY_GRID.hourSize;
+const COLUMN_GAP = 6;
+const DESCRIPTION_MIN_H = 90;
 const TASK_MINUTES = 60;
 const FREE_MIN = 60;
+const NOW_TICK_MS = 30000;
 
-/** «Зараз», що оновлюється раз на пів хвилини (лінія «зараз», «через 48 хв»). */
-function useNow(intervalMs = 30000) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return now;
-}
-
-/** «Google Meet» для meet.google.com/…, «Zoom» для zoom.us/…, інакше — як є. */
 function locationLabel(location) {
   if (!location) return '';
   if (/meet\.google\.com/.test(location)) return 'Google Meet';
@@ -77,7 +74,6 @@ function locationLabel(location) {
   return location;
 }
 
-/** Посилання для «Приєднатись»: meet.google.com/… або будь-який http(s)-адрес у полі «місце». */
 function meetingHref(location) {
   if (!location) return null;
   if (/^https?:\/\//.test(location)) return location;
@@ -87,7 +83,6 @@ function meetingHref(location) {
   return null;
 }
 
-/** Вільні вікна ≥ 60 хв між зайнятими інтервалами дня в межах сітки (задача без кінця — 60 хв). */
 function findFreeSlots(day, busyEvents, startHour, endHour) {
   const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate(), startHour);
   const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), endHour);
@@ -105,7 +100,6 @@ function findFreeSlots(day, busyEvents, startHour, endHour) {
   return slots;
 }
 
-/** Підпис «Приєднатись · 48 хв» / «Приєднатись · зараз» для найближчої або поточної зустрічі. */
 function joinLabel(event, now) {
   const relative = formatRelative(event.startAt, now).replace(/^через /, '');
   return `Приєднатись · ${relative}`;
@@ -116,18 +110,17 @@ export default function DayPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
-  const now = useNow();
+  const now = useNow(NOW_TICK_MS);
+  const people = usePeople();
   const weekStartsOn = user?.weekStartsOn ?? 1;
   const today = isTodayFn(date);
   const isPast = date < startOfDay(now) && !today;
 
-  // Події тижня: з них — сітка дня і список «Далі цього тижня»
   const weekRange = useMemo(() => getViewRange('week', date, weekStartsOn), [date, weekStartsOn]);
   const { events: weekEvents, toggleCompleted } = useEvents({ ...weekRange, q });
   const { byId } = useCalendars();
   const { openDetails, openQuickCreate, detailsEventId } = useModals();
 
-  // Міні-місяць: окремий курсор місяця, дні з подіями — з подій цього місяця
   const [month, setMonth] = useState(() => startOfMonth(date));
   useEffect(() => {
     setMonth(startOfMonth(date));
@@ -135,37 +128,37 @@ export default function DayPage() {
   const monthRange = useMemo(() => ({ from: month, to: addMonths(month, 1) }), [month]);
   const { events: monthEvents } = useEvents(monthRange);
   const markedDays = useMemo(
-    () => new Set(monthEvents.filter((e) => e.startAt).map((e) => toDateParam(e.startAt))),
+    () => new Set(monthEvents.flatMap(eventDays).map(toDateParam)),
     [monthEvents],
   );
 
   const weekByDay = useMemo(() => groupEventsByDay(weekEvents), [weekEvents]);
   const dayEvents = weekByDay.get(date.toDateString()) || [];
-  const allDay = dayEvents.filter((e) => e.allDay || !e.startAt);
-  const timed = dayEvents.filter((e) => !e.allDay && e.startAt);
+  const allDay = dayEvents.filter((e) => !isTimedEvent(e));
+  const timed = dayEvents.filter(isTimedEvent);
+  const hours = dayHourRange(timed, date, DAY_GRID);
+  const blocks = layoutDay(timed, date, DAY_GRID, hours);
   const arrangements = timed.filter((e) => e.type === 'arrangement');
   const reminders = timed.filter((e) => e.type === 'reminder');
   const tasks = dayEvents.filter((e) => e.type === 'task');
 
-  // Найближча/поточна зустріч (лише сьогодні) — «Приєднатись · 48 хв» і обведення
   const nextArrangement = arrangements
     .filter((e) => toDate(e.startAt) > now)
     .sort((a, b) => toDate(a.startAt) - toDate(b.startAt))[0];
   const highlight = today ? currentEvent(arrangements, now) || nextArrangement || null : null;
 
-  // Вільні вікна: не для минулих днів; сьогодні — лише ті, що ще не минули
   let freeSlots = [];
   if (!isPast) {
     freeSlots = findFreeSlots(
       date,
       timed.filter((e) => e.type !== 'reminder'),
-      START_HOUR,
-      END_HOUR,
+      DEFAULT_START_HOUR,
+      DEFAULT_END_HOUR,
     ).filter((s) => !today || s.end > now);
   }
   const freeMinutes = freeSlots.reduce((sum, s) => sum + durationMinutes(s.start, s.end), 0);
 
-  const nowMin = today ? nowOffsetMinutes(now, START_HOUR, END_HOUR) : null;
+  const nowMin = today ? nowOffsetMinutes(now, hours.startHour, hours.endHour) : null;
   const next = nextUpcoming(dayEvents, now);
   const joinHref = next && next.type === 'arrangement' ? meetingHref(next.location) : null;
 
@@ -185,6 +178,7 @@ export default function DayPage() {
     .join(' · ');
 
   const defaultDuration = user?.defaultArrangementDuration ?? 60;
+  const canComplete = (e) => canModifyEvent(e, byId[e.calendar], user?.id);
   const onSlotClick = (start) =>
     openQuickCreate({ date: start, startAt: start, endAt: addMinutes(start, defaultDuration) });
   const onFreeSlotClick = (start, end) =>
@@ -202,7 +196,6 @@ export default function DayPage() {
       .join(' · ');
   };
 
-  /** Чіп події для «Далі цього тижня» і подій «весь день»: дедлайн — темний чіп кольору календаря. */
   const renderChip = (e) => {
     if (e.type === 'task' && e.isDeadline) {
       return (
@@ -225,6 +218,7 @@ export default function DayPage() {
         variant="chip"
         onClick={() => openDetails(e.id)}
         onToggleComplete={() => toggleCompleted(e.id)}
+        completable={canComplete(e)}
       />
     );
   };
@@ -259,16 +253,16 @@ export default function DayPage() {
         <div className={styles.gridWrap}>
           <div className={styles.grid}>
             <HourRuler
-              startHour={START_HOUR}
-              endHour={END_HOUR}
+              startHour={hours.startHour}
+              endHour={hours.endHour}
               hourHeight={HOUR_H}
               width={52}
               fontSize={11}
             />
             <HourGrid
               day={date}
-              startHour={START_HOUR}
-              endHour={END_HOUR}
+              startHour={hours.startHour}
+              endHour={hours.endHour}
               hourHeight={HOUR_H}
               lineColor="var(--line-grid)"
               onSlotClick={onSlotClick}
@@ -276,10 +270,14 @@ export default function DayPage() {
             >
               {freeSlots.map((s, i) => {
                 const { top, height } = eventToGridPosition(s.start, s.end, {
-                  gridStartHour: START_HOUR,
+                  gridStartHour: hours.startHour,
                   hourHeight: HOUR_H,
                 });
-                const morning = i === 0 && s.start.getHours() === START_HOUR;
+                const fromStart = i === 0 && s.start.getHours() === DEFAULT_START_HOUR;
+                const wholeDay = fromStart && s.end.getHours() === DEFAULT_END_HOUR;
+                let label = null;
+                if (wholeDay) label = 'День вільний ·';
+                else if (fromStart) label = `Ранок вільний до ${formatTime(s.end)} ·`;
                 return (
                   <FreeSlot
                     key={s.start.toISOString()}
@@ -288,22 +286,17 @@ export default function DayPage() {
                     end={s.end}
                     top={top + 4}
                     height={height - 8}
-                    label={morning ? `Ранок вільний до ${formatTime(s.end)} ·` : null}
+                    label={label}
                     onClick={onFreeSlotClick}
                   />
                 );
               })}
 
-              {timed.map((e) => {
-                const { top, height } = eventToGridPosition(e.startAt, e.endAt, {
-                  gridStartHour: START_HOUR,
-                  hourHeight: HOUR_H,
-                });
+              {blocks.map((block) => {
+                const e = block.event;
                 const cal = byId[e.calendar];
-                let blockHeight = height;
-                if (e.type === 'task') blockHeight = TASK_H;
-                else if (e.type === 'reminder') blockHeight = REMINDER_H;
-                const clampedTop = Math.max(0, Math.min(top, GRID_H - blockHeight));
+                const top = spanOffset(block, hours.startHour, HOUR_H);
+                const { left, width } = columnBox(block, { gap: COLUMN_GAP });
                 const isHighlight = highlight?.id === e.id;
 
                 if (e.type === 'task') {
@@ -313,14 +306,17 @@ export default function DayPage() {
                       event={e}
                       calendar={cal}
                       variant="day"
-                      top={clampedTop}
-                      height={blockHeight}
+                      top={top}
+                      height={block.size}
+                      left={left}
+                      width={width}
                       meta={[`задача · ${formatTime(e.startAt)}`, cal?.name]
                         .filter(Boolean)
                         .join(' · ')}
                       selected={e.id === detailsEventId}
                       onClick={() => openDetails(e.id)}
                       onToggleComplete={() => toggleCompleted(e.id)}
+                      completable={canComplete(e)}
                     />
                   );
                 }
@@ -331,8 +327,10 @@ export default function DayPage() {
                       event={e}
                       calendar={cal}
                       variant="day"
-                      top={clampedTop}
-                      height={blockHeight}
+                      top={top}
+                      height={block.size}
+                      left={left}
+                      width={width}
                       selected={e.id === detailsEventId}
                       onClick={() => openDetails(e.id)}
                     />
@@ -345,10 +343,12 @@ export default function DayPage() {
                     event={e}
                     calendar={cal}
                     variant="day"
-                    top={clampedTop}
-                    height={blockHeight}
+                    top={top}
+                    height={block.size}
+                    left={left}
+                    width={width}
                     meta={arrangementMeta(e)}
-                    description={e.description || null}
+                    description={block.size >= DESCRIPTION_MIN_H ? e.description || null : null}
                     participants={avatars.length ? avatars : null}
                     action={
                       isHighlight ? (

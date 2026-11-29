@@ -1,30 +1,27 @@
-// Дизайн: design/screens/09-shared-calendar.html
-// Спільний календар (/calendars/:id): пілюлі календарів + навігація тижня; ліворуч — картка календаря, учасники,
-// мій колір (CalendarSettingsPanel compact); у центрі — тиждень 48px/год з аватаром автора на кожній події
-// (колір блоку = колір учасника); праворуч — активність і запрошення, що чекає.
-// Тиждень і фільтр за авторами — локальний стан сторінки (не ?date=).
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import useCalendars from '../hooks/useCalendars';
 import useEvents from '../hooks/useEvents';
 import useModals from '../hooks/useModals';
-import { activity, people } from '../mocks/data';
+import usePeople from '../hooks/usePeople';
 import cx from '../utils/cx';
 import { colorVars } from '../utils/colors';
 import { addMinutes, groupEventsByDay } from '../utils/eventStats';
+import { columnBox, layoutDay, spanOffset, weekHourRange } from '../utils/dayLayout';
 import {
   addDays,
-  eventToGridPosition,
   formatDate,
   formatTime,
   getIsoWeek,
   getViewRange,
   getWeekDays,
+  isSameDay,
   isToday,
   MONTHS_GENITIVE,
   nowOffsetMinutes,
   startOfDay,
+  toDate,
   weekdayIndex,
   WEEKDAYS_SHORT,
 } from '../utils/dates';
@@ -40,17 +37,17 @@ import HourRuler from '../components/calendar/HourRuler';
 import HourGrid from '../components/calendar/HourGrid';
 import EventBlock from '../components/calendar/EventBlock';
 import NowLine from '../components/calendar/NowLine';
+import { SHARED_GRID } from '../components/calendar/gridMetrics';
 import CalendarSettingsPanel from '../components/calendars/CalendarSettingsPanel';
-import { memberAvatar } from '../components/calendars/members';
+import { memberAvatar, ROLE_LABELS } from '../components/calendars/members';
 import styles from './SharedCalendarPage.module.css';
 
-const START_HOUR = 8;
-const END_HOUR = 20;
-const HOUR_H = 48; // --hour-h-team
+const HOUR_H = SHARED_GRID.hourSize;
 const RULER_W = 52;
-const GRID_H = (END_HOUR - START_HOUR) * HOUR_H;
+const COLUMN_GAP = 2;
+const COLUMN_INSET = 4;
+const ACTIVITY_LIMIT = 6;
 
-/** '2 – 8 листопада' або '30 листопада – 6 грудня' (без року, як у мокапі) */
 function weekTitle(days) {
   const [first] = days;
   const last = days[days.length - 1];
@@ -60,19 +57,44 @@ function weekTitle(days) {
   return `${first.getDate()} ${MONTHS_GENITIVE[first.getMonth()]} – ${last.getDate()} ${MONTHS_GENITIVE[last.getMonth()]}`;
 }
 
-/** 'Пн, 9 лист. · 15:00 · від Максима' */
 function inviteMeta(invite) {
-  const start = invite.event?.startAt;
-  const parts = [];
-  if (start) parts.push(formatDate(start, 'short'), formatTime(start));
-  if (invite.invitedBy?.name) parts.push(`від ${invite.invitedBy.name}`);
-  return parts.join(' · ');
+  const by = invite.invitedBy?.name ? `запрошує ${invite.invitedBy.name}` : null;
+  if (invite.kind === 'calendar') return ['спільний календар', by].filter(Boolean).join(' · ');
+  const { startAt, allDay } = invite.event || {};
+  const date = startAt ? formatDate(startAt, 'short') : null;
+  const time = startAt && !allDay ? formatTime(startAt) : null;
+  return [date, time, by].filter(Boolean).join(' · ');
 }
 
-function blockHeightFor(event, height) {
-  if (event.type === 'arrangement') return height;
-  if (event.type === 'task') return HOUR_H;
-  return 22;
+function activityWhen(date, now) {
+  if (isSameDay(date, now)) return `сьогодні, ${formatTime(date)}`;
+  if (isSameDay(date, addDays(now, -1))) return `вчора, ${formatTime(date)}`;
+  return formatDate(date, 'short');
+}
+
+function buildActivity(events, members, now) {
+  const created = events
+    .filter((e) => e.createdAt)
+    .map((e) => ({
+      id: `event-${e.id}`,
+      kind: 'event',
+      user: e.creator,
+      eventId: e.id,
+      title: e.title,
+      when: activityWhen(e.createdAt, now),
+      at: toDate(e.createdAt),
+    }));
+  const joined = members
+    .filter((m) => m.joinedAt)
+    .map((m) => ({
+      id: `join-${m.user}`,
+      kind: 'join',
+      user: m.user,
+      role: ROLE_LABELS[m.role] || '',
+      when: formatDate(m.joinedAt, 'day-month'),
+      at: toDate(m.joinedAt),
+    }));
+  return [...created, ...joined].sort((a, b) => b.at - a.at).slice(0, ACTIVITY_LIMIT);
 }
 
 export default function SharedCalendarPage() {
@@ -80,15 +102,16 @@ export default function SharedCalendarPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { calendars, byId } = useCalendars();
+  const people = usePeople();
   const { openDetails, openQuickCreate, detailsEventId } = useModals();
   const calendar = byId[id] || null;
   const members = useMemo(() => calendar?.members || [], [calendar]);
   const weekStartsOn = user?.weekStartsOn ?? 1;
-  const meId = user?.id || 'u-me';
 
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
   const [q, setQ] = useState('');
   const [hiddenAuthors, setHiddenAuthors] = useState(() => new Set());
+  const [respondingId, setRespondingId] = useState(null);
 
   const days = useMemo(() => getWeekDays(anchor, weekStartsOn), [anchor, weekStartsOn]);
   const { from, to } = useMemo(
@@ -103,6 +126,7 @@ export default function SharedCalendarPage() {
     includeHidden: true,
     q,
   });
+  const { events: calendarEvents } = useEvents({ calendarIds, includeHidden: true });
 
   const countsByAuthor = useMemo(() => {
     const map = new Map();
@@ -115,14 +139,20 @@ export default function SharedCalendarPage() {
     [events, hiddenAuthors],
   );
 
-  // Автори подій: учасники календаря (їхній колір членства) + довідник людей як запасний варіант.
+  const hours = useMemo(() => weekHourRange(byDay, days, SHARED_GRID), [byDay, days]);
+
   const authorsById = useMemo(() => {
     const map = { ...people };
     members.forEach((m) => {
-      map[m.user] = memberAvatar(m);
+      map[m.user] = memberAvatar(m, people);
     });
     return map;
-  }, [members]);
+  }, [members, people]);
+
+  const activity = useMemo(
+    () => buildActivity(calendarEvents, members, new Date()),
+    [calendarEvents, members],
+  );
 
   const navOptions = useMemo(
     () => [
@@ -168,6 +198,16 @@ export default function SharedCalendarPage() {
       calendarId: id,
     });
 
+  const respond = async (inviteId, status) => {
+    if (respondingId) return;
+    setRespondingId(inviteId);
+    try {
+      await respondInvite(inviteId, status);
+    } finally {
+      setRespondingId(null);
+    }
+  };
+
   if (!calendar) {
     return (
       <Card as="div" className={styles.empty}>
@@ -181,6 +221,7 @@ export default function SharedCalendarPage() {
   }
 
   const weekNo = getIsoWeek(days[0]);
+  const canCreate = !calendar.isReadOnly && calendar.myRole !== 'viewer';
 
   return (
     <>
@@ -229,7 +270,7 @@ export default function SharedCalendarPage() {
           <div className={styles.filters}>
             <span className={styles.filtersLabel}>Події за учасниками:</span>
             {members.map((m) => {
-              const av = memberAvatar(m);
+              const av = authorsById[m.user];
               return (
                 <Chip
                   key={m.user}
@@ -240,7 +281,7 @@ export default function SharedCalendarPage() {
                   label={
                     <span className={styles.authorLabel}>
                       <Avatar initials={av.initials} color={av.color} size={16} />
-                      {m.user === meId ? 'Ти' : av.name}
+                      {av.name}
                     </span>
                   }
                 />
@@ -280,8 +321,8 @@ export default function SharedCalendarPage() {
 
               <div className={styles.gridWrap}>
                 <HourRuler
-                  startHour={START_HOUR}
-                  endHour={END_HOUR}
+                  startHour={hours.startHour}
+                  endHour={hours.endHour}
                   hourHeight={HOUR_H}
                   width={RULER_W}
                   fontSize={10}
@@ -289,38 +330,42 @@ export default function SharedCalendarPage() {
                 />
                 {days.map((d) => {
                   const today = isToday(d);
-                  const nowMin = today ? nowOffsetMinutes(new Date(), START_HOUR, END_HOUR) : null;
-                  const timed = (byDay.get(d.toDateString()) || []).filter(
-                    (e) => !e.allDay && e.startAt,
+                  const nowMin = today
+                    ? nowOffsetMinutes(new Date(), hours.startHour, hours.endHour)
+                    : null;
+                  const blocks = layoutDay(
+                    byDay.get(d.toDateString()) || [],
+                    d,
+                    SHARED_GRID,
+                    hours,
                   );
                   return (
                     <HourGrid
                       key={d.toISOString()}
                       day={d}
-                      startHour={START_HOUR}
-                      endHour={END_HOUR}
+                      startHour={hours.startHour}
+                      endHour={hours.endHour}
                       hourHeight={HOUR_H}
                       lineColor="var(--line-grid)"
                       className={cx(styles.col, today && styles.colToday)}
-                      onSlotClick={onSlotClick}
+                      onSlotClick={canCreate ? onSlotClick : null}
                     >
-                      {timed.map((e) => {
-                        const { top, height } = eventToGridPosition(e.startAt, e.endAt, {
-                          gridStartHour: START_HOUR,
-                          hourHeight: HOUR_H,
+                      {blocks.map((block) => {
+                        const e = block.event;
+                        const { left, width } = columnBox(block, {
+                          gap: COLUMN_GAP,
+                          inset: COLUMN_INSET,
                         });
-                        const blockHeight = blockHeightFor(e, height);
-                        const clampedTop = Math.max(0, Math.min(top, GRID_H - blockHeight));
                         return (
                           <EventBlock
                             key={e.id}
                             event={e}
                             calendar={calendar}
                             variant="week"
-                            top={clampedTop}
-                            height={blockHeight}
-                            left={4}
-                            width="calc(100% - 8px)"
+                            top={spanOffset(block, hours.startHour, HOUR_H)}
+                            height={block.size}
+                            left={left}
+                            width={width}
                             selected={e.id === detailsEventId}
                             author={authorsById[e.creator] || null}
                             onClick={() => openDetails(e.id)}
@@ -338,27 +383,51 @@ export default function SharedCalendarPage() {
         </Card>
 
         <aside className={styles.sideRight} aria-label="Активність">
-          <Card title="Активність" gap={12}>
-            <ul className={styles.activity}>
-              {activity.map((a) => {
-                const person = people[a.user];
-                return (
-                  <li key={a.id} className={styles.activityItem}>
-                    <Avatar
-                      initials={person?.initials || '?'}
-                      color={person?.color || 'graphite'}
-                      size={24}
-                    />
-                    <span className={styles.activityText}>
-                      <span>
-                        <b>{person?.name || 'Учасник'}</b> {a.text}
+          <Card title="Активність" gap={14}>
+            {activity.length ? (
+              <ol className={styles.activity}>
+                {activity.map((a) => {
+                  const person = authorsById[a.user];
+                  return (
+                    <li key={a.id} className={styles.activityItem}>
+                      <span className={styles.activityRail}>
+                        <Avatar
+                          initials={person?.initials || '?'}
+                          color={person?.color || 'graphite'}
+                          size={28}
+                        />
                       </span>
-                      <span className={styles.activityWhen}>{a.when}</span>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+                      <span className={styles.activityBody}>
+                        <span className={styles.activityHead}>
+                          <b className={styles.activityName}>{person?.name || 'Учасник'}</b>
+                          <span className={styles.activityWhen}>{a.when}</span>
+                        </span>
+                        {a.kind === 'event' ? (
+                          <>
+                            <span className={styles.activityWhat}>нова подія</span>
+                            <button
+                              type="button"
+                              className={styles.activityEvent}
+                              style={{ borderLeftColor: colorVars(calendar.color).base }}
+                              onClick={() => openDetails(a.eventId)}
+                            >
+                              {a.title}
+                            </button>
+                          </>
+                        ) : (
+                          <span className={styles.activityWhat}>
+                            у календарі
+                            {a.role ? <span className={styles.activityRole}>{a.role}</span> : null}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <span className={styles.activityEmpty}>Поки що тихо</span>
+            )}
           </Card>
 
           {pendingInvites.map((inv) => (
@@ -367,7 +436,7 @@ export default function SharedCalendarPage() {
               eyebrow="Очікує відповіді"
               title={
                 <Link to={`/invite/${inv.token}`} className={styles.inviteLink}>
-                  {inv.event?.title || inv.calendar?.name}
+                  {inv.event?.title || inv.calendar?.name || 'Запрошення'}
                 </Link>
               }
               meta={inviteMeta(inv)}
@@ -378,14 +447,16 @@ export default function SharedCalendarPage() {
                     size="xs"
                     shape="rounded"
                     className={styles.half}
-                    onClick={() => respondInvite(inv.id, 'accepted')}
+                    disabled={respondingId === inv.id}
+                    onClick={() => respond(inv.id, 'accepted')}
                   >
                     Прийняти
                   </PillButton>
                   <button
                     type="button"
                     className={styles.decline}
-                    onClick={() => respondInvite(inv.id, 'declined')}
+                    disabled={respondingId === inv.id}
+                    onClick={() => respond(inv.id, 'declined')}
                   >
                     Відхилити
                   </button>

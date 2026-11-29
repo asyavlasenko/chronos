@@ -1,13 +1,11 @@
-// Дизайн: design/screens/03-week-timeline.html
-// Календар · Тиждень (стрічка часу): дні рядками, години колонками, довжина блоку = тривалість,
-// вертикальна лінія «зараз» через усі дні; праворуч — «Зараз», список календарів і фільтр типів.
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useViewDate from '../hooks/useViewDate';
 import useAuth from '../hooks/useAuth';
 import useEvents from '../hooks/useEvents';
 import useCalendars from '../hooks/useCalendars';
 import useModals from '../hooks/useModals';
+import useNow from '../hooks/useNow';
 import { addMinutes, groupEventsByDay, nextUpcoming } from '../utils/eventStats';
 import {
   formatDate,
@@ -19,33 +17,26 @@ import {
   isToday,
   nowOffsetMinutes,
 } from '../utils/dates';
+import { DEFAULT_END_HOUR, DEFAULT_START_HOUR, weekHourRange } from '../utils/dayLayout';
 import Card from '../components/ui/Card';
 import DarkCard from '../components/ui/DarkCard';
 import Chip from '../components/ui/Chip';
 import PillButton from '../components/ui/PillButton';
 import TimelineRow from '../components/calendar/TimelineRow';
+import { TIMELINE_TRACK } from '../components/calendar/gridMetrics';
+import { canModifyEvent } from '../modals/eventFormUtils';
 import styles from './WeekTimelinePage.module.css';
 
-const START_HOUR = 8;
-const END_HOUR = 20;
 const DAY_COL_W = 132;
+const DEFAULT_HOURS_COUNT = DEFAULT_END_HOUR - DEFAULT_START_HOUR;
+const HOUR_MIN_W = 36;
+const NOW_TICK_MS = 30000;
 const TYPE_OPTIONS = [
   { value: 'arrangement', label: 'Зустрічі' },
   { value: 'reminder', label: 'Нагадування' },
   { value: 'task', label: 'Задачі' },
 ];
 
-/** «Зараз», що оновлюється раз на пів хвилини (для годинника в картці й лінії «зараз»). */
-function useNow(intervalMs = 30000) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return now;
-}
-
-/** Посилання для «Приєднатись»: meet.google.com/… або будь-який http(s)-адрес у полі «місце». */
 function meetingHref(location) {
   if (!location) return null;
   if (/^https?:\/\//.test(location)) return location;
@@ -60,7 +51,7 @@ export default function WeekTimelinePage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
-  const now = useNow();
+  const now = useNow(NOW_TICK_MS);
   const weekStartsOn = user?.weekStartsOn ?? 1;
   const days = useMemo(() => getWeekDays(date, weekStartsOn), [date, weekStartsOn]);
   const { from, to } = useMemo(
@@ -84,15 +75,25 @@ export default function WeekTimelinePage() {
 
   const byDay = useMemo(() => groupEventsByDay(events), [events]);
   const next = useMemo(() => nextUpcoming(events, now), [events, now]);
-  const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
+  const { startHour, endHour } = useMemo(
+    () => weekHourRange(byDay, days, TIMELINE_TRACK),
+    [byDay, days],
+  );
+  const hoursCount = endHour - startHour;
+  const hours = Array.from({ length: hoursCount }, (_, i) => startHour + i);
+  const innerStyle =
+    hoursCount > DEFAULT_HOURS_COUNT
+      ? { minWidth: DAY_COL_W + hoursCount * HOUR_MIN_W }
+      : undefined;
 
   const isCurrentWeek = days.some((d) => isToday(d));
-  const nowMin = isCurrentWeek ? nowOffsetMinutes(now, START_HOUR, END_HOUR) : null;
+  const nowMin = isCurrentWeek ? nowOffsetMinutes(now, startHour, endHour) : null;
   const nowLeft =
     nowMin === null
       ? null
-      : `calc(${DAY_COL_W}px + (100% - ${DAY_COL_W}px) * ${nowMin / ((END_HOUR - START_HOUR) * 60)})`;
+      : `calc(${DAY_COL_W}px + (100% - ${DAY_COL_W}px) * ${nowMin / (hoursCount * 60)})`;
 
+  const canComplete = (e) => canModifyEvent(e, byId[e.calendar], user?.id);
   const onSlotClick = (start) =>
     openQuickCreate({
       date: start,
@@ -112,7 +113,7 @@ export default function WeekTimelinePage() {
         aria-label={`Тиждень ${getIsoWeek(date)}, стрічка часу`}
       >
         <div className={styles.scroller}>
-          <div className={styles.inner}>
+          <div className={styles.inner} style={innerStyle}>
             <div className={styles.head}>
               <div className={styles.headDay}>День</div>
               <div className={styles.hours}>
@@ -136,13 +137,14 @@ export default function WeekTimelinePage() {
                   date={d}
                   events={byDay.get(d.toDateString()) || []}
                   calendarsById={byId}
-                  startHour={START_HOUR}
-                  endHour={END_HOUR}
+                  startHour={startHour}
+                  endHour={endHour}
                   now={now}
                   selectedEventId={detailsEventId}
                   onEventClick={(e) => openDetails(e.id)}
                   onSlotClick={onSlotClick}
                   onToggleComplete={(e) => toggleCompleted(e.id)}
+                  canComplete={canComplete}
                 />
               ))}
             </div>
@@ -205,6 +207,7 @@ export default function WeekTimelinePage() {
               label={c.name}
               checked={!c.isHidden}
               onChange={() => toggleVisibility(c.id)}
+              disabled={c.isMain}
               color={c.color}
               hint={c.isShared ? 'спільний' : null}
             />
