@@ -1,7 +1,11 @@
 import Joi from 'joi';
-import { email, password, timezone } from '../../utils/validation.js';
+import { email, login, password, timezone } from '../../utils/validation.js';
+
+const identifier = () => Joi.string().trim().lowercase().max(254).label('Логін або email');
+const ONE_IDENTIFIER = 'Вкажи логін або email';
 
 export const registerSchema = Joi.object({
+  login: login().required(),
   email: email().required(),
   password: password().required(),
   name: Joi.string().trim().min(2).max(80).required().label('Ім’я'),
@@ -18,14 +22,21 @@ export const verifyEmailSchema = Joi.object({
 });
 
 export const resendVerificationSchema = Joi.object({
-  email: email().required(),
-});
+  email: email(),
+  login: identifier(),
+  password: Joi.string().max(128).label('Пароль'),
+})
+  .xor('email', 'login')
+  .messages({ 'object.missing': ONE_IDENTIFIER, 'object.xor': ONE_IDENTIFIER });
 
 export const loginSchema = Joi.object({
-  email: email().required(),
+  email: email(),
+  login: identifier(),
   password: Joi.string().max(128).required().label('Пароль'),
   remember: Joi.boolean().default(true).label('Запам’ятати мене'),
-});
+})
+  .xor('email', 'login')
+  .messages({ 'object.missing': ONE_IDENTIFIER, 'object.xor': ONE_IDENTIFIER });
 
 export const passwordResetRequestSchema = Joi.object({
   email: email().required(),

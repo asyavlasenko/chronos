@@ -278,7 +278,7 @@ describe('одночасні запити', () => {
     const responses = await times(PARALLEL, () =>
       request(app)
         .post('/api/auth/register')
-        .send({ email: 'race@mail.com', password: 'secret123', name: 'Гонка' }),
+        .send({ login: 'race', email: 'race@mail.com', password: 'secret123', name: 'Гонка' }),
     );
 
     expect(statuses(responses)).toEqual([201, ...Array(PARALLEL - 1).fill(409)]);

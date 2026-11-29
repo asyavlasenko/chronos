@@ -8,7 +8,12 @@ import User from '../src/modules/users/user.model.js';
 import { outbox } from '../src/utils/mailer.js';
 import { clearDb, connectTestDb, disconnectTestDb } from './helpers/db.js';
 
-const valid = { email: 'asia@mail.com', password: 'secret123', name: 'Анастасія' };
+const valid = {
+  login: 'hernan_cortes',
+  email: 'asia@mail.com',
+  password: 'secret123',
+  name: 'Анастасія',
+};
 
 const protectedApp = express();
 protectedApp.get('/protected', auth, (req, res) => res.json({ id: req.user.id }));
@@ -29,9 +34,9 @@ const login = (body = { email: valid.email, password: valid.password }) =>
 
 async function signUp(client = request(app)) {
   await register(valid, client);
-  const res = await verify(verifyTokenFrom(outbox[0]), client);
+  await verify(verifyTokenFrom(outbox[0]), client);
   outbox.length = 0;
-  return res;
+  return client.post('/api/auth/login').send({ email: valid.email, password: valid.password });
 }
 
 beforeAll(() => connectTestDb('auth'));
@@ -95,10 +100,69 @@ describe('POST /api/auth/register', () => {
   it('повертає 400 з помилками по полях', async () => {
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ email: 'not-an-email', password: '123', name: 'A' });
+      .send({ login: 'a b', email: 'not-an-email', password: '123', name: 'A' });
+    const withoutLogin = await request(app)
+      .post('/api/auth/register')
+      .send({ email: 'ok@mail.com', password: 'secret123', name: 'Ок' });
 
     expect(res.status).toBe(400);
-    expect(res.body.details.map((d) => d.field).sort()).toEqual(['email', 'name', 'password']);
+    expect(res.body.details.map((d) => d.field).sort()).toEqual([
+      'email',
+      'login',
+      'name',
+      'password',
+    ]);
+    expect(withoutLogin.status).toBe(400);
+    expect(withoutLogin.body.details[0].field).toBe('login');
+  });
+
+  it('зберігає логін малими літерами й не дозволяє зайняти його двічі', async () => {
+    const first = await register({ ...valid, login: 'Hernan_Cortes' });
+    const saved = await User.findOne({ email: valid.email });
+    const second = await register({ ...valid, email: 'other@mail.com', login: 'hernan_cortes' });
+
+    expect(first.status).toBe(201);
+    expect(saved.login).toBe('hernan_cortes');
+    expect(second.status).toBe(409);
+    expect(second.body.details[0]).toEqual({ field: 'login', message: 'Цей логін уже зайнятий' });
+  });
+});
+
+describe('вхід за логіном', () => {
+  it('приймає логін або email і однаково відмовляє на невідомий логін та невірний пароль', async () => {
+    await signUp();
+    const post = (body) => request(app).post('/api/auth/login').send(body);
+
+    const byLogin = await post({ login: 'Hernan_Cortes', password: valid.password });
+    const byEmailInLogin = await post({ login: valid.email, password: valid.password });
+    const byEmail = await post({ email: valid.email, password: valid.password });
+    const wrongPassword = await post({ login: valid.login, password: 'wrong-password' });
+    const unknown = await post({ login: 'nobody', password: valid.password });
+    const both = await post({ login: valid.login, email: valid.email, password: valid.password });
+    const neither = await post({ password: valid.password });
+
+    expect(byLogin.status).toBe(200);
+    expect(byLogin.body.user).toMatchObject({ login: 'hernan_cortes', email: valid.email });
+    expect(byEmailInLogin.status).toBe(200);
+    expect(byEmail.status).toBe(200);
+    expect(wrongPassword.status).toBe(401);
+    expect(unknown.status).toBe(401);
+    expect(unknown.body.message).toBe(wrongPassword.body.message);
+    expect(both.status).toBe(400);
+    expect(neither.status).toBe(400);
+  });
+
+  it('повторний лист можна запросити за логіном', async () => {
+    await register();
+    outbox.length = 0;
+
+    const res = await request(app)
+      .post('/api/auth/verify-email/resend')
+      .send({ login: valid.login, password: valid.password });
+
+    expect(res.status).toBe(202);
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0].to).toBe(valid.email);
   });
 });
 
@@ -117,7 +181,7 @@ describe('підтвердження email', () => {
     expect(wrongPassword.body.code).toBeUndefined();
   });
 
-  it('за посиланням із листа підтверджує email і одразу відкриває сесію', async () => {
+  it('за посиланням із листа підтверджує email, але сесію не відкриває: далі звичайний вхід', async () => {
     await register();
 
     const res = await verify(verifyTokenFrom(outbox[0]));
@@ -125,12 +189,16 @@ describe('підтвердження email', () => {
     const afterwards = await login();
 
     expect(res.status).toBe(200);
-    expect(res.body.user).toMatchObject({ email: valid.email, isEmailVerified: true });
-    expect(res.body.user.emailVerificationToken).toBeUndefined();
-    expect(typeof res.body.accessToken).toBe('string');
-    expect(res.headers['set-cookie'][0]).toMatch(/^refreshToken=.+HttpOnly/);
+    expect(res.body).toEqual({
+      message: 'Email підтверджено. Тепер можна увійти',
+      email: valid.email,
+    });
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(user.isEmailVerified).toBe(true);
     expect(user.emailVerificationToken).toBeUndefined();
     expect(afterwards.status).toBe(200);
+    expect(typeof afterwards.body.accessToken).toBe('string');
+    expect(afterwards.headers['set-cookie'][0]).toMatch(/^refreshToken=.+HttpOnly/);
   });
 
   it('відхиляє невідомий, використаний і прострочений токен', async () => {
@@ -183,11 +251,20 @@ describe('підтвердження email', () => {
       .post('/api/auth/verify-email/resend')
       .send({ email: 'nobody@mail.com' });
     const invalid = await request(app).post('/api/auth/verify-email/resend').send({ email: 'x' });
+    const withPassword = await request(app)
+      .post('/api/auth/verify-email/resend')
+      .send({ email: 'nobody@mail.com', password: 'whatever-1' });
+    const badPassword = await request(app)
+      .post('/api/auth/verify-email/resend')
+      .send({ email: valid.email, password: 12345 });
 
     expect(verified.status).toBe(202);
     expect(unknown.status).toBe(202);
     expect(unknown.body).toEqual(verified.body);
     expect(invalid.status).toBe(400);
+    expect(withPassword.status).toBe(202);
+    expect(withPassword.body.previewUrl).toBeUndefined();
+    expect(badPassword.status).toBe(400);
     expect(outbox).toHaveLength(0);
   });
 

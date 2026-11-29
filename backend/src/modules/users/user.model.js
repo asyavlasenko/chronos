@@ -39,6 +39,7 @@ const telegramSchema = new Schema(
 
 const userSchema = new Schema(
   {
+    login: { type: String, lowercase: true, trim: true, minlength: 3, maxlength: 30 },
     email: {
       type: String,
       required: true,
@@ -88,6 +89,11 @@ const userSchema = new Schema(
       },
     },
   },
+);
+
+userSchema.index(
+  { login: 1 },
+  { unique: true, partialFilterExpression: { login: { $type: 'string' } } },
 );
 
 userSchema.index(

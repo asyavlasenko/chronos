@@ -30,8 +30,11 @@ export function issueTokens(user, { remember = true } = {}) {
   };
 }
 
+const findByIdentifier = (identifier) =>
+  User.findOne({ $or: [{ email: identifier }, { login: identifier }] });
+
 export async function createAccount(
-  { email, password, name, country, timezone },
+  { login: userLogin, email, password, name, country, timezone },
   { isEmailVerified = false } = {},
 ) {
   if (await User.exists({ email })) {
@@ -39,8 +42,14 @@ export async function createAccount(
       { field: 'email', message: 'Цей email уже зареєстрований' },
     ]);
   }
+  if (await User.exists({ login: userLogin })) {
+    throw new ApiError(409, 'Користувач з таким логіном уже існує', [
+      { field: 'login', message: 'Цей логін уже зайнятий' },
+    ]);
+  }
 
   const user = await User.create({
+    login: userLogin,
     email,
     passwordHash: await hashPassword(password),
     name,
@@ -108,20 +117,22 @@ export async function verifyEmail(token) {
   });
   await user.save();
 
-  return { user, ...issueTokens(user) };
+  return { email: user.email };
 }
 
-export async function resendVerification(email) {
-  const user = await User.findOne({ email });
+export async function resendVerification({ email, login: userLogin, password }) {
+  const user = await findByIdentifier(userLogin ?? email).select('+passwordHash');
   if (!user || user.isEmailVerified) return null;
 
-  return sendVerification(user);
+  const previewUrl = await sendVerification(user);
+  const knowsPassword = password ? await comparePassword(password, user.passwordHash) : false;
+  return knowsPassword ? previewUrl : null;
 }
 
-export async function login({ email, password }, { remember = true } = {}) {
-  const user = await User.findOne({ email }).select('+passwordHash');
+export async function login({ email, login: userLogin, password }, { remember = true } = {}) {
+  const user = await findByIdentifier(userLogin ?? email).select('+passwordHash');
   const isValid = user ? await comparePassword(password, user.passwordHash) : false;
-  if (!isValid) throw new ApiError(401, 'Невірний email або пароль');
+  if (!isValid) throw new ApiError(401, 'Невірний логін або пароль');
   if (!user.isEmailVerified) {
     throw new ApiError(
       403,

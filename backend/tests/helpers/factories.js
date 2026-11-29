@@ -6,6 +6,7 @@ let counter = 0;
 export async function createUser(overrides = {}) {
   counter += 1;
   const dto = {
+    login: `user${counter}`,
     email: `user${counter}@mail.com`,
     password: 'secret123',
     name: `Користувач ${counter}`,

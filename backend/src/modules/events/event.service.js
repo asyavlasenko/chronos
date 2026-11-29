@@ -11,7 +11,11 @@ import Calendar from '../calendars/calendar.model.js';
 import Invite from '../invites/invite.model.js';
 import { createInvite } from '../invites/invite.service.js';
 import User from '../users/user.model.js';
-import Event, { TYPE_RULE_MESSAGES, typeRuleViolations } from './event.model.js';
+import Event, {
+  DEFAULT_REMINDER_MINUTES,
+  TYPE_RULE_MESSAGES,
+  typeRuleViolations,
+} from './event.model.js';
 import {
   isRescheduled,
   notifyEventCancelled,
@@ -101,11 +105,15 @@ const sendInvites = (event, user, emails) =>
     ),
   );
 
-const findSorted = (conditions) =>
-  Event.find({ $and: conditions })
-    .sort({ startAt: 1, _id: 1 })
+async function findSorted(conditions, keepsLatest) {
+  const direction = keepsLatest ? -1 : 1;
+  const events = await Event.find({ $and: conditions })
+    .sort({ startAt: direction, _id: direction })
     .limit(LIST_LIMIT)
     .populate([...EVENT_POPULATE, SOURCE_CALENDAR_POPULATE]);
+
+  return keepsLatest ? events.reverse() : events;
+}
 
 export async function list(user, { from, to, calendars, types, q, includeHidden }) {
   const memberships = await Calendar.find({ 'members.user': user._id }).select(
@@ -147,7 +155,7 @@ export async function list(user, { from, to, calendars, types, q, includeHidden 
     conditions.push({ $or: [{ title: pattern }, { description: pattern }] });
   }
 
-  const events = await findSorted(conditions);
+  const events = await findSorted(conditions, !from);
 
   return events.map((event) =>
     memberIds.has(idOf(event.calendar))
@@ -199,6 +207,13 @@ export async function update(user, id, { participants: emails, isCompleted, cale
   const before = scheduleSnapshot(event);
   event.set(fields);
   applyDefaultEnd(event, user);
+  if (
+    fields.isFloating === false &&
+    event.isModified('isFloating') &&
+    fields.reminderMinutesBefore === undefined
+  ) {
+    event.reminderMinutesBefore = DEFAULT_REMINDER_MINUTES;
+  }
 
   const violations = typeRuleViolations(event);
   if (fields.isFloating === false && event.isModified('isFloating') && !fields.startAt) {

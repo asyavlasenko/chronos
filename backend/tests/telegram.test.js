@@ -416,12 +416,68 @@ describe('кнопки під нагадуванням', () => {
     const unknownChat = await snoozeReminder({ chatId: 999, id: meeting.id }, NOW);
     const saved = await Event.findById(foreignTask.id);
 
-    expect(foreign.isHandled).toBe(false);
+    expect(foreign).toEqual({
+      text: 'Цієї події вже немає або вона недоступна',
+      isHandled: true,
+    });
     expect(notTask.text).toBe('Цієї події вже немає або вона недоступна');
     expect(broken.text).toBe('Цієї події вже немає або вона недоступна');
     expect(unknownChat.text).toBe('Цієї події вже немає або вона недоступна');
     expect(saved.isCompleted).toBe(false);
     expect(await TelegramSnooze.countDocuments()).toBe(0);
+  });
+});
+
+describe('доступ до подій із кнопок', () => {
+  it('«Відкласти» не працює для чужої події й нічого про неї не надсилає', async () => {
+    const me = await createUser();
+    const stranger = await createUser();
+    await connect(me);
+    const foreign = await createEvent(stranger, { title: 'Чужа таємна зустріч' });
+
+    const pressed = await snoozeReminder({ chatId: CHAT_ID, id: foreign.id }, NOW);
+    const count = await sendSnoozedReminders(minutesFromNow(10));
+
+    expect(pressed.text).toBe('Цієї події вже немає або вона недоступна');
+    expect(await TelegramSnooze.countDocuments()).toBe(0);
+    expect(count).toBe(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('відкладене нагадування не приходить, якщо доступ до події забрали', async () => {
+    const me = await createUser();
+    const owner = await createUser();
+    await connect(me);
+    const event = await createEvent(owner, {
+      participants: [{ user: me.user._id, email: me.user.email, status: 'accepted' }],
+    });
+
+    const pressed = await snoozeReminder({ chatId: CHAT_ID, id: event.id }, NOW);
+    await Event.updateOne({ _id: event._id }, { participants: [] });
+    const count = await sendSnoozedReminders(minutesFromNow(10));
+
+    expect(pressed.isHandled).toBe(true);
+    expect(pressed.text).toContain('Нагадаю ще раз');
+    expect(count).toBe(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('«Виконано» пояснює відмову, якщо подію видно, але змінювати її не можна', async () => {
+    const me = await createUser();
+    const owner = await createUser();
+    await connect(me);
+    const task = await createEvent(owner, {
+      type: 'task',
+      endAt: null,
+      participants: [{ user: me.user._id, email: me.user.email, status: 'accepted' }],
+    });
+
+    const pressed = await completeTask({ chatId: CHAT_ID, id: task.id });
+    const saved = await Event.findById(task.id);
+
+    expect(pressed.isHandled).toBe(false);
+    expect(pressed.text.length).toBeGreaterThan(0);
+    expect(saved.isCompleted).toBe(false);
   });
 });
 

@@ -124,7 +124,22 @@ describe('плаваючі задачі', () => {
       reminderMinutesBefore: 10,
     });
     const floatingAgain = await patchEvent(owner, id, { isFloating: true });
+    const dropped = await patchEvent(owner, id, {
+      isFloating: false,
+      allDay: false,
+      startAt: at('16:00'),
+    });
+    const silent = await patchEvent(owner, id, { isFloating: true });
+    const droppedSilently = await patchEvent(owner, id, {
+      isFloating: false,
+      allDay: false,
+      startAt: at('17:00'),
+      reminderMinutesBefore: null,
+    });
 
+    expect(dropped.body.event).toMatchObject({ isFloating: false, reminderMinutesBefore: 10 });
+    expect(silent.body.event.reminderMinutesBefore).toBeNull();
+    expect(droppedSilently.body.event.reminderMinutesBefore).toBeNull();
     expect(withoutDate.status).toBe(400);
     expect(withoutDate.body.details).toEqual([
       { field: 'startAt', message: 'Щоб призначити час, вкажи дату' },

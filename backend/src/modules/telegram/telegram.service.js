@@ -4,7 +4,6 @@ import { EVENT_TYPES } from '../../constants/index.js';
 import ApiError from '../../utils/ApiError.js';
 import { localDayRange } from '../../utils/dates.js';
 import { hashToken, randomToken } from '../../utils/tokens.js';
-import Event from '../events/event.model.js';
 import { describeReminder } from '../events/event.notifications.js';
 import * as eventService from '../events/event.service.js';
 import User from '../users/user.model.js';
@@ -164,15 +163,27 @@ export async function showAgenda({ chatId }, day, now = new Date()) {
   };
 }
 
-async function toggleTask(user, id) {
-  if (!mongoose.isValidObjectId(id)) return;
-  const event = await Event.findById(id);
-  if (!event || event.type !== EVENT_TYPES.TASK) return;
+async function findAccessibleEvent(user, id) {
+  if (!user || !mongoose.isValidObjectId(id)) return null;
 
   try {
-    await eventService.update(user, id, { isCompleted: !event.isCompleted });
+    return await eventService.getById(user, id);
   } catch (err) {
-    if (!(err instanceof ApiError)) throw err;
+    if (err instanceof ApiError) return null;
+    throw err;
+  }
+}
+
+async function setTaskCompletion(user, id, resolveCompleted) {
+  const event = await findAccessibleEvent(user, id);
+  if (!event || event.type !== EVENT_TYPES.TASK) return { isFound: false };
+
+  try {
+    await eventService.update(user, id, { isCompleted: resolveCompleted(event) });
+    return { isFound: true, isSaved: true };
+  } catch (err) {
+    if (err instanceof ApiError) return { isFound: true, isSaved: false, message: err.message };
+    throw err;
   }
 }
 
@@ -181,23 +192,20 @@ export async function handleWidgetQuery({ chatId, data }, now = new Date()) {
   const user = await findByChat(chatId);
   if (!user || !day) return null;
 
-  if (action === WIDGET_ACTIONS.DONE) await toggleTask(user, id);
+  if (action === WIDGET_ACTIONS.DONE) {
+    await setTaskCompletion(user, id, (event) => !event.isCompleted);
+  }
   return agendaState(await loadAgenda(user, day, now));
 }
 
-async function findReminderTarget(chatId, id) {
-  if (!mongoose.isValidObjectId(id)) return {};
-  const [user, event] = await Promise.all([findByChat(chatId), Event.findById(id)]);
-  return user && event ? { user, event } : {};
-}
-
 export async function snoozeReminder({ chatId, id }, now = new Date()) {
-  const { user, event } = await findReminderTarget(chatId, id);
-  if (!user || event.isCompleted) return { text: REPLIES.unavailable, isHandled: true };
+  const user = await findByChat(chatId);
+  const event = await findAccessibleEvent(user, id);
+  if (!event || event.isCompleted) return { text: REPLIES.unavailable, isHandled: true };
 
   const dueAt = new Date(now.getTime() + SNOOZE_MINUTES * MINUTE_MS);
   await TelegramSnooze.updateOne(
-    { user: user._id, event: event._id },
+    { user: user._id, event: event.id },
     { $set: { dueAt } },
     { upsert: true },
   );
@@ -206,28 +214,19 @@ export async function snoozeReminder({ chatId, id }, now = new Date()) {
 }
 
 export async function completeTask({ chatId, id }) {
-  const { user, event } = await findReminderTarget(chatId, id);
-  if (!user || event.type !== EVENT_TYPES.TASK) {
-    return { text: REPLIES.unavailable, isHandled: true };
-  }
+  const user = await findByChat(chatId);
+  const result = await setTaskCompletion(user, id, () => true);
+  if (!result.isFound) return { text: REPLIES.unavailable, isHandled: true };
+  if (!result.isSaved) return { text: result.message, isHandled: false };
 
-  try {
-    await eventService.update(user, id, { isCompleted: true });
-  } catch (err) {
-    if (err instanceof ApiError) return { text: err.message, isHandled: false };
-    throw err;
-  }
-
-  await TelegramSnooze.deleteOne({ user: user._id, event: event._id });
+  await TelegramSnooze.deleteOne({ user: user._id, event: id });
   return { text: REPLIES.done, isHandled: true };
 }
 
 async function remindAgain(snooze, now) {
-  const [user, event] = await Promise.all([
-    User.findById(snooze.user),
-    Event.findById(snooze.event),
-  ]);
-  if (!user || !event || event.isCompleted || !canNotify(user)) return 0;
+  const user = await User.findById(snooze.user);
+  const event = await findAccessibleEvent(user, String(snooze.event));
+  if (!event || event.isCompleted || !canNotify(user)) return 0;
 
   try {
     await sendTelegramReminder(user, describeReminder(event, user, now));

@@ -11,12 +11,16 @@ const wait = (ms) =>
     setTimeout(resolve, ms);
   });
 
-function createApp(max) {
+function createApp(max, options = {}) {
   const app = express();
   app.set('trust proxy', 1);
-  app.post('/login', rateLimit({ windowMs: WINDOW_MS, max, message: MESSAGE }), (req, res) => {
-    res.json({ ok: true });
-  });
+  app.post(
+    '/login',
+    rateLimit({ windowMs: WINDOW_MS, max, message: MESSAGE, ...options }),
+    (req, res) => {
+      res.status(req.query.fail ? 401 : 200).json({ ok: !req.query.fail });
+    },
+  );
   app.use(errorHandler);
   return app;
 }
@@ -66,5 +70,31 @@ describe('rateLimit', () => {
     const responses = [await attempt(app), await attempt(app), await attempt(app)];
 
     expect(responses.map((res) => res.status)).toEqual([200, 200, 200]);
+  });
+
+  it('з countsSuccess: false рахує лише невдалі спроби', async () => {
+    const app = createApp(2, { countsSuccess: false });
+    const fail = () => request(app).post('/login?fail=1').set('X-Forwarded-For', '10.0.0.1');
+
+    const successes = [await attempt(app), await attempt(app), await attempt(app)];
+    const failures = [await fail(), await fail()];
+    const blocked = await attempt(app);
+
+    expect(successes.map((res) => res.status)).toEqual([200, 200, 200]);
+    expect(failures.map((res) => res.status)).toEqual([401, 401]);
+    expect(blocked.status).toBe(429);
+  });
+
+  it('не тримає більше ключів, ніж дозволено: найстаріший витісняється', async () => {
+    const app = createApp(1, { maxKeys: 2 });
+
+    await attempt(app, '10.0.0.1');
+    await attempt(app, '10.0.0.2');
+    await attempt(app, '10.0.0.3');
+    const evicted = await attempt(app, '10.0.0.1');
+    const kept = await attempt(app, '10.0.0.3');
+
+    expect(evicted.status).toBe(200);
+    expect(kept.status).toBe(429);
   });
 });

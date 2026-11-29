@@ -10,12 +10,14 @@ const idOf = (value) => String(value?._id ?? value);
 export const eventUrl = (event, timeZone) =>
   `${env.clientUrl}/calendar/day?date=${toDateParam(event.startAt, timeZone)}&event=${event.id}`;
 
+const ALL_DAY_LEAD = 'сьогодні';
+
 export const describeReminder = (event, user, now) => ({
   eventId: event.id,
   type: event.type,
   title: event.title,
   when: formatEventWhen(event, user.timezone),
-  lead: formatLead(event.startAt, now),
+  lead: event.allDay ? ALL_DAY_LEAD : formatLead(event.startAt, now),
   location: event.location,
   eventUrl: eventUrl(event, user.timezone),
 });

@@ -40,6 +40,14 @@ export const email = () =>
 
 export const password = () => Joi.string().min(8).max(128).label('Пароль');
 
+export const LOGIN_PATTERN = /^[a-z0-9_.-]+$/;
+
+export const login = () =>
+  Joi.string().trim().lowercase().min(3).max(30).pattern(LOGIN_PATTERN).label('Логін').messages({
+    'string.pattern.base':
+      'Логін може містити лише латинські літери, цифри, крапку, дефіс і підкреслення',
+  });
+
 export const colorKey = () =>
   Joi.string()
     .valid(...COLOR_KEYS)

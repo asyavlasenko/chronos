@@ -89,7 +89,7 @@ async function createUsers() {
   await DEMO_USERS.reduce(async (previous, demo) => {
     await previous;
     created[demo.key] = await authService.createAccount(
-      { email: demo.email, password: PASSWORD, name: demo.name },
+      { login: demo.key, email: demo.email, password: PASSWORD, name: demo.name },
       { isEmailVerified: true },
     );
   }, Promise.resolve());
@@ -290,7 +290,7 @@ async function run() {
   console.log(
     `Демо-дані створено: ${summary.users} користувачі, ${summary.calendars} календарі, ${summary.events} подій.`,
   );
-  console.log(`Вхід: ${DEMO_USERS.map((user) => user.email).join(', ')}`);
+  console.log(`Вхід за логіном: ${DEMO_USERS.map((user) => user.key).join(', ')} (або за email)`);
   console.log('Пароль: значення SEED_PASSWORD або типовий із README.');
 }
 

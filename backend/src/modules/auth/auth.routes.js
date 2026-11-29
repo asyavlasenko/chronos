@@ -15,23 +15,31 @@ import {
 const MINUTE_MS = 60 * 1000;
 
 const router = Router();
-const limitAttempts = rateLimit({
-  windowMs: env.authRateLimit.windowMinutes * MINUTE_MS,
-  max: env.authRateLimit.max,
-  message: 'Забагато спроб. Спробуй ще раз трохи згодом',
-});
+const limitAttempts = (options = {}) =>
+  rateLimit({
+    windowMs: env.authRateLimit.windowMinutes * MINUTE_MS,
+    max: env.authRateLimit.max,
+    message: 'Забагато спроб. Спробуй ще раз трохи згодом',
+    ...options,
+  });
+const failuresOnly = { countsSuccess: false };
 
-router.post('/register', limitAttempts, validate({ body: registerSchema }), controller.register);
-router.post('/login', limitAttempts, validate({ body: loginSchema }), controller.login);
+router.post('/register', limitAttempts(), validate({ body: registerSchema }), controller.register);
+router.post(
+  '/login',
+  limitAttempts(failuresOnly),
+  validate({ body: loginSchema }),
+  controller.login,
+);
 router.post(
   '/verify-email',
-  limitAttempts,
+  limitAttempts(failuresOnly),
   validate({ body: verifyEmailSchema }),
   controller.verifyEmail,
 );
 router.post(
   '/verify-email/resend',
-  limitAttempts,
+  limitAttempts(),
   validate({ body: resendVerificationSchema }),
   controller.resendVerification,
 );
@@ -39,13 +47,13 @@ router.post('/logout', controller.logout);
 router.post('/refresh', controller.refresh);
 router.post(
   '/password-reset',
-  limitAttempts,
+  limitAttempts(),
   validate({ body: passwordResetRequestSchema }),
   controller.requestPasswordReset,
 );
 router.post(
   '/password-reset/confirm',
-  limitAttempts,
+  limitAttempts(failuresOnly),
   validate({ body: passwordResetConfirmSchema }),
   controller.confirmPasswordReset,
 );

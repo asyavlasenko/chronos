@@ -8,6 +8,8 @@ import {
 
 const { Schema } = mongoose;
 
+export const DEFAULT_REMINDER_MINUTES = 10;
+
 export const TYPE_RULE_MESSAGES = Object.freeze({
   startRequired: 'У кожної події має бути дата',
   endAfterStart: 'Кінець має бути пізніше за початок',
@@ -65,7 +67,12 @@ const eventSchema = new Schema(
 
     color: { type: String, enum: COLOR_KEYS, default: null },
     location: { type: String, trim: true, maxlength: 200, default: '' },
-    reminderMinutesBefore: { type: Number, min: 0, max: 10080, default: 10 },
+    reminderMinutesBefore: {
+      type: Number,
+      min: 0,
+      max: 10080,
+      default: DEFAULT_REMINDER_MINUTES,
+    },
     reminderSentAt: { type: Date, default: null },
 
     isCompleted: { type: Boolean, default: false },
@@ -89,8 +96,6 @@ const eventSchema = new Schema(
 
 eventSchema.index({ calendar: 1, startAt: 1 });
 eventSchema.index({ calendar: 1, endAt: 1 });
-eventSchema.index({ creator: 1, type: 1 });
-eventSchema.index({ title: 'text', description: 'text' }, { default_language: 'none' });
 eventSchema.index({ 'participants.user': 1 });
 eventSchema.index({ reminderSentAt: 1, startAt: 1 });
 

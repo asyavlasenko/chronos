@@ -13,11 +13,23 @@ import { describeReminder } from './event.notifications.js';
 const MINUTE_MS = 60 * 1000;
 const TICK_MS = MINUTE_MS;
 const GRACE_MS = 5 * MINUTE_MS;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+const ALL_DAY_REMINDER_MS = 9 * 60 * MINUTE_MS;
 const MAX_LEAD_MS = 7 * 24 * 60 * MINUTE_MS;
 const BATCH_LIMIT = 200;
 
 let timer = null;
 let isRunning = false;
+
+const REMIND_AT = {
+  $cond: [
+    '$allDay',
+    { $add: ['$startAt', ALL_DAY_REMINDER_MS] },
+    { $subtract: ['$startAt', { $multiply: ['$reminderMinutesBefore', MINUTE_MS] }] },
+  ],
+};
+
+const REMINDABLE_UNTIL = { $cond: ['$allDay', { $add: ['$startAt', DAY_MS] }, '$startAt'] };
 
 const findDue = (now) =>
   Event.find({
@@ -26,13 +38,13 @@ const findDue = (now) =>
     isCompleted: false,
     isFloating: { $ne: true },
     startAt: {
-      $gt: new Date(now.getTime() - GRACE_MS),
+      $gt: new Date(now.getTime() - DAY_MS - GRACE_MS),
       $lte: new Date(now.getTime() + MAX_LEAD_MS),
     },
     $expr: {
-      $lte: [
-        { $subtract: ['$startAt', { $multiply: ['$reminderMinutesBefore', MINUTE_MS] }] },
-        now,
+      $and: [
+        { $lte: [REMIND_AT, now] },
+        { $gt: [REMINDABLE_UNTIL, new Date(now.getTime() - GRACE_MS)] },
       ],
     },
   })

@@ -15,6 +15,7 @@ const env = Object.freeze({
   mongoUri: e.MONGO_URI || 'mongodb://localhost:27017/chronos',
   mongoUriTest: e.MONGO_URI_TEST || 'mongodb://localhost:27017',
   clientUrl: e.CLIENT_URL || 'http://localhost:5173',
+  trustProxy: numberOr(e.TRUST_PROXY, 0),
   jwt: {
     accessSecret: e.JWT_ACCESS_SECRET || 'dev-only-access-secret',
     refreshSecret: e.JWT_REFRESH_SECRET || 'dev-only-refresh-secret',

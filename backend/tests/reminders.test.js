@@ -190,6 +190,60 @@ describe('sendDueReminders', () => {
   });
 });
 
+describe('нагадування про події на весь день', () => {
+  const DAY_START = new Date('2026-11-16T22:00:00.000Z');
+  const hoursFromStart = (hours) => new Date(DAY_START.getTime() + hours * 60 * MINUTE_MS);
+
+  const createAllDay = (owner, calendar, overrides = {}) =>
+    createEvent(owner, calendar, {
+      title: 'Купити квитки',
+      type: 'task',
+      startAt: DAY_START,
+      endAt: null,
+      allDay: true,
+      ...overrides,
+    });
+
+  it('приходить о 09:00 дня події, а не за 10 хвилин до півночі', async () => {
+    const { owner, calendar } = await createOwner();
+    await createAllDay(owner, calendar);
+
+    const beforeMidnight = await sendDueReminders(new Date(DAY_START.getTime() - 10 * MINUTE_MS));
+    const earlyMorning = await sendDueReminders(hoursFromStart(8.9));
+    const morning = await sendDueReminders(hoursFromStart(9));
+    const repeated = await sendDueReminders(hoursFromStart(9.1));
+
+    expect(beforeMidnight).toBe(0);
+    expect(earlyMorning).toBe(0);
+    expect(morning).toBe(1);
+    expect(repeated).toBe(0);
+    expect(outbox[0].subject).toBe('Нагадування: «Купити квитки» сьогодні');
+  });
+
+  it('надсилається пізніше того ж дня, якщо о 09:00 сервер не працював, але не наступного дня', async () => {
+    const { owner, calendar } = await createOwner();
+    await createAllDay(owner, calendar, { title: 'Сьогоднішня' });
+    await createAllDay(owner, calendar, {
+      title: 'Вчорашня',
+      startAt: new Date(DAY_START.getTime() - 24 * 60 * MINUTE_MS),
+    });
+
+    const count = await sendDueReminders(hoursFromStart(15));
+
+    expect(count).toBe(1);
+    expect(outbox[0].subject).toContain('Сьогоднішня');
+  });
+
+  it('не приходить, якщо нагадування вимкнено', async () => {
+    const { owner, calendar } = await createOwner();
+    await createAllDay(owner, calendar, { reminderMinutesBefore: null });
+
+    const count = await sendDueReminders(hoursFromStart(9));
+
+    expect(count).toBe(0);
+  });
+});
+
 describe('reminderMinutesBefore в API', () => {
   it('приймає null як «не нагадувати» і відхиляє некоректні значення', async () => {
     const { owner, calendar } = await createOwner();
