@@ -27,7 +27,7 @@ ucode connect, трек Full Stack (challenge «Chronos», Innovation Campus NTU
 ## Запуск від клонування
 
 ```bash
-git clone <url-репозиторію> chronos
+git clone https://github.com/asyavlasenko/chronos.git chronos
 ```
 
 ```bash
@@ -56,7 +56,7 @@ docker compose up --build
 docker compose exec -e SEED_ALLOW_PRODUCTION=true backend npm run seed
 ```
 
-Скрипт створює трьох користувачів (`asia@chronos.demo`, `maksym@chronos.demo`, `olia@chronos.demo`), спільний календар
+Скрипт створює трьох користувачів (логіни `asia`, `maksym`, `olia`; пошта `<логін>@chronos.demo`), спільний календар
 «Робота» з ролями та події на поточний тиждень. Пароль для всіх трьох: `chronos-demo` (або значення змінної `SEED_PASSWORD`).
 Повторний запуск перестворює лише ці демо-акаунти, інших користувачів не чіпає.
 
@@ -104,7 +104,7 @@ cd frontend && npm install && npm run dev
 |-------------------------------|-----------|---------------------------------------------|
 | `npm run lint` / `lint:fix`   | обидва    | ESLint за Airbnb                            |
 | `npm run format`              | обидва    | Prettier                                    |
-| `npm test`                    | backend   | Jest + supertest, 336 тестів; потрібна MongoDB на `localhost:27017` |
+| `npm test`                    | backend   | Jest + supertest, 376 тестів; потрібна MongoDB на `localhost:27017` |
 | `npm run seed`                | backend   | Демо-дані для локальної бази                |
 | `npm run build`               | frontend  | Продакшн-збірка Vite у `dist/`              |
 

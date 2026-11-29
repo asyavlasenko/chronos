@@ -14,7 +14,8 @@ HolidayCache (country, year) — незалежна, кеш зовнішньог
 
 | Поле | Тип | Опис |
 |---|---|---|
-| email | String, unique, lowercase | логін |
+| login | String, унікальний | 3..30 символів: латиниця, цифри, `.`, `-`, `_`; зберігається малими літерами. Обов'язковий при реєстрації, за ним або за email відбувається вхід |
+| email | String, unique, lowercase | адреса для листів; за нею теж можна увійти |
 | passwordHash | String, select: false | bcryptjs |
 | name | String 2..80 | |
 | avatarUrl | String \| null | |
